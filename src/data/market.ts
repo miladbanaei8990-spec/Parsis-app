@@ -128,7 +128,13 @@ export function adjust(rows: J[]): Series {
   return { d: R.map((r) => { const s = String(r.dEven); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; }), v };
 }
 type Last = { day: string; value: number; volume: number; last: number; close: number; prev: number };
-type Cached = { s: string; len: number; at: number; h: Series; last: Last | null };
+type Cached = { s: string; len: number; at: number; h: Series; val: number[]; last: Last | null };
+const valOf = (R: J[]) => R.filter((r) => n(r.pClosing) > 0).sort((a, b) => n(a.dEven) - n(b.dEven)).map((r) => n(r.qTotCap) || n(r.qTotTran5J) * n(r.pClosing));
+/** چند روز تازه به تاریخچه ذخیره‌شده وصل می‌شود؛ رویداد شرکتی تازه، گذشته را هم تعدیل می‌کند. اگر روز مشترکی نبود، null */
+export function stitch(o: { h: Series; val: number[] }, h: Series, val: number[]): { h: Series; val: number[] } | null {
+  const d = o.h.d[o.h.d.length - 1], i = h.d.indexOf(d); if (i < 0 || !o.val || o.val.length !== o.h.d.length) return null; const k = h.v[i] / o.h.v[o.h.v.length - 1]; if (!(k > 0) || k > 1.02) return null; const f = Math.abs(k - 1) < 1e-4 ? 1 : k; return { h: { d: [...o.h.d, ...h.d.slice(i + 1)], v: [...o.h.v.map((x) => x * f), ...h.v.slice(i + 1)] }, val: [...o.val, ...val.slice(i + 1)] };
+}
+export const values = (ins: string) => H.get(ins)?.val ?? [];
 const upTo = (h: Series, day?: string): Series => { let k = h.d.length; if (day) while (k && h.d[k - 1] > day) k--; return k === h.d.length ? h : { d: h.d.slice(0, k), v: h.v.slice(0, k) }; };
 /** آخرین روزی که واقعاً معامله شده؛ ردیف‌های خالی انتهای فهرست (روز تازه یا تعطیل) رد می‌شوند */
 export const lastOf = (R: J[]): Last | null => {
@@ -137,11 +143,15 @@ export const lastOf = (R: J[]): Last | null => {
 }; const H = new Map<string, Cached>();
 export async function histories(list: { symbol: string; ins: string }[], len: number, label: string): Promise<Record<string, Series>> {
   const out: Record<string, Series> = {}, S = settled(), miss: typeof list = [], old: Record<string, Series> = {};
-  await Promise.all(list.map(async (x) => { const c = H.get(x.ins) ?? (await kvGet<Cached>("h4:" + x.ins)); if (c) H.set(x.ins, c); if (c && c.len >= len && c.s >= S) out[x.symbol] = c.h; else { miss.push(x); if (c) old[x.symbol] = c.h; } }));
+  await Promise.all(list.map(async (x) => { const c = H.get(x.ins) ?? (await kvGet<Cached>("h5:" + x.ins)); if (c) H.set(x.ins, c); if (c && c.len >= len && c.s >= S) out[x.symbol] = c.h; else { miss.push(x); if (c) old[x.symbol] = c.h; } }));
   if (!miss.length) return out;
   let i = 0, bad = 0; const one = async (x: (typeof list)[0]) => {
     if (bad >= 25) return; if (bad >= 6) await wait(1500);
-    try { const j = await getJson(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${len}`, 25000), R = (j.closingPriceDaily ?? []) as J[], last = lastOf(R), h = upTo(adjust(R), last?.day), c = { s: S, len, at: Date.now(), h, last }; H.set(x.ins, c); out[x.symbol] = h; if (h.v.length) void kvSet("h4:" + x.ins, c); bad = 0; diag.ok++; } catch (e) { bad++; diag.fail++; diag.error = (e as Error).message; }
+    try {
+      const p = H.get(x.ins), get = async (k: number) => { const R = ((await getJson(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${k}`, 25000)).closingPriceDaily ?? []) as J[], last = lastOf(R), h = upTo(adjust(R), last?.day); return { last, h, val: valOf(R).slice(0, h.d.length) }; };
+      let g: Awaited<ReturnType<typeof get>> | null = null, got = len; if (p && p.len >= len && p.h.d.length > 20 && Date.parse(S) - Date.parse(p.h.d[p.h.d.length - 1]) < 12 * 864e5) { const q = await get(15), m = q.last && stitch(p, q.h, q.val); if (m) { g = { ...m, last: q.last }; got = p.len; } } g ??= await get(len);
+      const h = g.h, c: Cached = { s: S, len: got, at: Date.now(), h, val: g.val, last: g.last }; const z = H.get(x.ins); out[x.symbol] = h; if (!z || z.s < S || z.len <= c.len) H.set(x.ins, c); if (H.get(x.ins) === c && h.v.length) void kvSet("h5:" + x.ins, c); bad = 0; diag.ok++;
+    } catch (e) { bad++; diag.fail++; diag.error = (e as Error).message; }
   };
   say({ label, done: 0, total: miss.length }); await pool(miss, 4, async (x) => { await one(x); say({ done: ++i }); });
   // دور دوم آرام‌تر برای آن‌هایی که بورس رد کرده
@@ -184,6 +194,12 @@ export async function chain(m: Market, rf: number): Promise<Opt[]> {
   });
   say({ label: "", done: 0, total: 0 }); return out;
 }
+/** قیمت خام روزانه قراردادها برای آزمون استراتژی با قیمت واقعی */
+export async function contracts(list: Opt[], day: string): Promise<{ symbol: string; underlying: string; kind: "call" | "put"; strike: number; expiry: string; etf: boolean; d: string[]; v: number[]; val: number[] }[]> {
+  const out: Awaited<ReturnType<typeof contracts>> = []; let i = 0, bad = 0; say({ label: "تاریخچه قراردادهای آپشن", done: 0, total: list.length });
+  await pool(list, 4, async (o) => { const k = "oh:" + o.ins; let c = await kvGet<{ day: string; d: string[]; v: number[]; val: number[] }>(k); if (c?.day !== day && bad < 12) try { const R = (((await retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${o.ins}/120`, 20000)).closingPriceDaily ?? []) as J[]).filter((r) => n(r.pClosing) > 0).sort((a, b) => n(a.dEven) - n(b.dEven)); c = { day, d: R.map((r) => iso(r.dEven)), v: R.map((r) => n(r.pClosing)), val: R.map((r) => n(r.qTotCap)) }; void kvSet(k, c); bad = 0; } catch { bad++; } if (c) out.push({ symbol: o.symbol, underlying: o.underlying, kind: o.kind, strike: o.strike, expiry: o.expiry, etf: o.etf, d: c.d, v: c.v, val: c.val }); say({ done: ++i }); });
+  say({ label: "", done: 0, total: 0 }); return out;
+}
 /** حقیقی/حقوقی ۶۰ روز گذشته (برای روز اول که هنوز چیزی در گوشی ذخیره نشده) */
 export async function clientHistory(ins: string): Promise<{ day: string; power: number | null; value: number; real_net: number }[]> {
   const j = await retry(`${B}/ClientType/GetClientTypeHistory/${ins}`, 25000);
@@ -192,7 +208,7 @@ export async function clientHistory(ins: string): Promise<{ day: string; power: 
 
 /** گزارش عیب‌یابی: پاسخ خام بورس برای چند نماد. فقط داده عمومی بازار؛ دارایی و کلید در آن نیست. */
 export async function report(): Promise<string> {
-  const out: string[] = [`parsis v4 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";
+  const out: string[] = [`parsis v5 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";
   const go = async (t: string, u: string, f: (j: J) => unknown) => { const a = Date.now(); try { const j = await getJson(B + u, 30000); out.push(`${t} [${Date.now() - a}ms] ${cut(f(j))}`); } catch (e) { out.push(`${t} [${Date.now() - a}ms] ERROR ${(e as Error).message}`); } };
   let g: J | undefined, k: J | undefined;
   await go("watch", "/ClosingPrice/GetMarketWatch?market=0&industrialGroup=&paperTypes%5B0%5D=1&showTraded=false&withBestLimits=true", (j) => { const w = (j.marketwatch ?? []) as J[]; g = w.find((r) => norm(r.lva) === "عیار"); k = w.find((r) => norm(r.lva) === "فولاد"); return { n: w.length, stocks: w.filter((r) => isStock(r.insID)).length, navs: w.filter((r) => n(r.pRedTran) > 0).length, traded: w.filter((r) => n(r.qtc) > 0).length, mcap: w.filter((r) => n(r.ztd) > 0).length }; });

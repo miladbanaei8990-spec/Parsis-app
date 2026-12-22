@@ -1,7 +1,11 @@
 // هماهنگ‌کننده: داده زنده ⇒ موتورها ⇒ صفحه‌ها. نتیجه‌ها تا تازه شدن بازار نگه داشته می‌شوند.
 import { BT, Gold, Funds, TapeDay, allFunds, classify, deviations, goldTable, liqOf, simulate, switches, tape } from "../engine/funds";
 import { Num, Series, panel, pos, mean, std } from "../engine/math";
-import { Assets, Held, assets, decide, moves, test as allocTest, trusted } from "../engine/allocate";
+import { Assets, Held, Profile, assets, moves, trusted } from "../engine/allocate";
+import type { LeagueOut } from "../engine/league";
+import type { OptBt } from "../engine/optbt";
+import type { XOut } from "../engine/xs";
+import { peek, solve } from "./compute";
 import { carry, putsFor } from "../engine/options";
 import { Args, Port, build } from "../engine/portfolio";
 import { FEES, LEVERAGED } from "../engine/rules";
@@ -58,19 +62,32 @@ const longAssets = () => once("assets", async (m): Promise<Assets> => {
   const h = await M.histories([...G, ...F], 2600, "تاریخچه بلندمدت طلا و درآمد ثابت"), [t, e] = [await M.index("total"), await M.index("ew")], S = (L: typeof G) => L.map((x) => h[x.symbol]).filter((x) => x && x.v.length > 60);
   return assets(S(G), [t, e], S(F));
 });
-export async function decision() { const p = settings().profile, a = await longAssets(); return once("dec" + p, async () => trusted(decide(a, p), await decisionTest())); }
-export async function decisionTest() { const p = settings().profile, a = await longAssets(); return once("dect" + p, async () => { await new Promise((r) => setTimeout(r, 30)); return allocTest(a, p); }); }
+/** لیگ مدل‌ها؛ نتیجه برای هر جلسه و نیمرخ یک بار حساب می‌شود */
+export async function league(p: Profile = settings().profile): Promise<LeagueOut> { const a = await longAssets(); return solve<LeagueOut>("league", "league" + p, `${a.d[a.d.length - 1]}|${a.d.length}`, () => [a, p]); }
+export async function decision() { const L = await league(); return { ...trusted({ ...L.decision, target: L.target }, { ready: true, status: L.status } as Parameters<typeof trusted>[1]), league: L }; }
+const xsRun = async (k: string, rows: { symbol: string; ins: string }[], h: Record<string, Series>, stock: boolean, Ks: number[], cost: number) => { const R = rows.filter((r) => h[r.symbol]?.v.length > 200), last = R.map((r) => h[r.symbol].d[h[r.symbol].d.length - 1]).sort().pop() ?? ""; return solve<XOut>("xs", k, `${last}|${R.length}`, () => [Object.fromEntries(R.map((r) => [r.symbol, h[r.symbol]])), Object.fromEntries(R.map((r) => [r.symbol, M.values(r.ins)])), stock, Ks, cost]); };
+export async function goldLeague() { const m = await M.market(), g = await gold(), ok = new Set(g.rows.filter((r) => r.liquid).map((r) => r.symbol)), R = goldRows(m).filter((r) => ok.has(r.symbol)); return xsRun("gold", R, await M.histories(R, 1500, "تاریخچه بلندمدت صندوق‌های طلا"), false, [3, 6], 0.002); }
+export async function stockLeague() { const m = await M.market(); await stocks(); const R = pickUniverse(m.rows).slice(0, 80); return xsRun("stock", R, await M.histories(R, 1200, "تاریخچه پنج‌ساله سهم‌ها"), true, [8, 15], 0.0075); }
+export async function optionTest(): Promise<OptBt> {
+  const m = await M.market(), o = await options(), w = new Map<string, number>(); for (const x of o) w.set(x.underlying, (w.get(x.underlying) ?? 0) + x.value); const top = [...w].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k]) => k), all = M.parseOptions(await M.optionRows(), new Map(m.rows.map((r) => [r.symbol, r])), RF), C = top.flatMap((u) => all.filter((x) => x.underlying === u && x.ins && x.oi > 0 && x.days_left > 0 && x.days_left <= 110 && Math.abs(Math.log(x.strike / x.spot)) < 0.4).sort((a, b) => b.oi - a.oi).slice(0, 30));
+  const day = m.session ?? M.today(), h = await uaHist(), K = await M.contracts(C, day), r = await rf(); return solve<OptBt>("opt", "opt", `${day}|${K.length}`, () => [K, h, r]);
+}
+const trust = (x: XOut | null) => (x && (x.status === "confirmed" || x.status === "risk") ? new Map(x.picks.map((p) => [p.symbol, p.votes])) : undefined);
 /** دارایی‌های ثبت‌شده در سه طبقه؛ آپشن‌ها بیرون می‌مانند */
 export async function rebalance() {
   const [d, g, s, f, h] = [await decision(), await gold(), await stocks(), await funds(), await holdings()], cls = new Map(f.rows.map((r) => [r.symbol, r.cls])), held: Held[] = h.rows.filter((r) => r.kind !== "option" && r.current).map((r) => ({ symbol: r.symbol, units: r.qty, price: r.current!, value: r.value!, cls: r.kind === "gold" || ["gold", "silver"].includes(cls.get(r.symbol) ?? "") ? "gold" : cls.get(r.symbol) === "fixed" ? "fix" : "eq" }));
-  const own = held.length > 0 || h.cash > 0; return { d, own, options: h.rows.some((r) => r.kind === "option"), move: moves(d.target, held, own ? h.cash : settings().equity, g, s, f) };
+  const own = held.length > 0 || h.cash > 0; return { d, own, options: h.rows.some((r) => r.kind === "option"), move: moves(d.target, held, own ? h.cash : settings().equity, g, s, f, undefined, { gold: trust(await goldLeague().catch(() => null)), eq: trust(await peek<XOut>("stock")) }) };
 }
 // ---------- استراتژی‌های چندپایه ----------
 const uaHist = () => once("uah", async (m) => { const o = await options(), u = new Set(o.filter((x) => x.value > 0).map((x) => x.underlying)), R = m.rows.filter((r) => u.has(r.symbol)); return M.histories(R, 700, "تاریخچه دارایی‌های پایه آپشن"); });
-export const strategies = () => once("strat", async () => scan(await options(), await uaHist(), await rf()));
+/** اگر آزمون قیمت واقعی اجرا شده باشد، نوع‌هایی که در آن معنادار باخته‌اند به ته فهرست می‌روند */
+export async function strategies() {
+  const s = await once("strat", async () => scan(await options(), await uaHist(), await rf())), t = await peek<OptBt>("opt"), real: Record<string, { mean: number; t: number | null; n: number }> = Object.fromEntries((t?.kinds ?? []).map((k) => [k.name, k])), bad = (n: string) => Number(!!real[n] && real[n].mean < 0 && (real[n].t ?? 0) <= -2), good = (n: string) => Number(!!real[n] && real[n].mean > 0 && (real[n].t ?? 0) >= 2);
+  return { ...s, real, rows: [...s.rows].sort((a, b) => bad(a.name) - bad(b.name) || good(b.name) - good(a.name)) };
+}
 export async function overlays() {
   const H = (await holdings()).rows.filter((r) => ["stock", "gold", "fund"].includes(r.kind) && r.side > 0), o = H.length ? await options() : [], u = new Set(o.map((x) => x.underlying)), can = H.filter((r) => u.has(r.symbol)); if (!can.length) return { rows: [], held: H.length, without: H.map((r) => r.symbol) };
-  const h = await uaHist(), a = await longAssets(), r = await rf(), qty = new Map<string, number>(); for (const x of can) qty.set(x.symbol, (qty.get(x.symbol) ?? 0) + x.qty); void a;
+  const h = await uaHist(), r = await rf(), qty = new Map<string, number>(); for (const x of can) qty.set(x.symbol, (qty.get(x.symbol) ?? 0) + x.qty);
   const rows = [...qty].flatMap(([symbol, q]) => { const s = h[symbol]; if (!s || s.v.length < 130) return []; const v = s.v, n = v.length, sd = std(v.slice(-61).map((x, i, A) => (i ? Math.log(x / A[i - 1]) : null))) || 0.02, L = [21, 63, 126].filter((l) => n > l), t = mean(L.map((l) => Math.max(-2, Math.min(2, (Math.log(v[n - 1] / v[n - 1 - l]) - (Math.log(1 + r) * l) / 245) / (sd * Math.sqrt(l)))) / 2))!; return [{ symbol, qty: q, trend: t, list: overlay(symbol, q, o, s, r, t) }]; });
   return { rows, held: H.length, without: H.filter((x) => !u.has(x.symbol)).map((x) => x.symbol) };
 }

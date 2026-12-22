@@ -6,7 +6,7 @@ import * as R from "../src/engine/rules";
 import { putsFor } from "../src/engine/options";
 import { invVol } from "../src/engine/portfolio";
 import { tech } from "../src/engine/stocks";
-import { adjust, lastOf, parseOptions, parseWatch } from "../src/data/market";
+import { adjust, lastOf, stitch, parseOptions, parseWatch } from "../src/data/market";
 // مرجع: موتور پایتون (scripts/app_fixture.py). هر اختلاف یعنی یکی از دو نسخه خراب است.
 const X = fx as any;
 function same(a: any, b: any, path = "", tol = 1e-7): void {
@@ -39,6 +39,7 @@ describe("خواندن داده زنده", () => {
     expect(r[0]).toMatchObject({ sector: "فلزات", bid: 1005, ask: 1012, bidVol: 7, b5: 10, a5: 12, last: 1010, pe: 10.1, rb: 6030, nb: 2 }); expect(r[2].last).toBe(1000); expect(r[1].rb).toBeNull();
   });
   it("تعدیل سود، تجزیه واحد و ترتیب", () => { const h = adjust([{ dEven: 20240104, pClosing: 105, priceYesterday: 100 }, { dEven: 20240103, pClosing: 100, priceYesterday: 90 }, { dEven: 20240102, pClosing: 1000, priceYesterday: 999 }, { dEven: 20240101, pClosing: 990, priceYesterday: 1 }]); expect(h.d[0]).toBe("2024-01-01"); expect(h.v.map((x) => +x.toFixed(4))).toEqual([89.1, 90, 100, 105]); });
+  it("وصل کردن روزهای تازه با تعدیل سود", () => { const o = { h: { d: ["1", "2", "3"], v: [90, 100, 110] }, val: [1, 2, 3] }; expect(stitch(o, { d: ["2", "3", "4"], v: [100, 110, 120] }, [2, 3, 4])).toEqual({ h: { d: ["1", "2", "3", "4"], v: [90, 100, 110, 120] }, val: [1, 2, 3, 4] }); const x = stitch(o, { d: ["3", "4"], v: [99, 100] }, [3, 4])!; expect(x.h.v[0]).toBeCloseTo(81); expect(stitch(o, { d: ["5"], v: [1] }, [1])).toBeNull(); });
   it("آخرین جلسه: ردیف خالی روز تازه رد می‌شود و نبود ارزش از حجم ساخته می‌شود", () => {
     const L = [{ dEven: 20261223, pClosing: 105, qTotCap: 0, qTotTran5J: 0 }, { dEven: 20261222, pClosing: 105, pDrCotVal: 106, priceYesterday: 100, qTotTran5J: 10 }, { dEven: 20261221, pClosing: 100, qTotCap: 5 }];
     expect(lastOf(L)).toMatchObject({ day: "2026-12-22", value: 1050, last: 106, prev: 100 }); expect(lastOf([L[0]])).toBeNull();

@@ -1,0 +1,9 @@
+// حافظه گوشی: تاریخچه‌ها در IndexedDB، دارایی و تنظیمات در localStorage. چیزی به بیرون فرستاده نمی‌شود.
+let D: Promise<IDBDatabase> | null = null;
+const open = () => (D ??= new Promise((res, rej) => { const r = indexedDB.open("parsis", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => { D = null; rej(r.error); }; }));
+export async function kvGet<T>(k: string): Promise<T | null> { try { const d = await open(); return await new Promise((res, rej) => { const r = d.transaction("kv").objectStore("kv").get(k); r.onsuccess = () => res((r.result as T) ?? null); r.onerror = () => rej(r.error); }); } catch { return null; } }
+export async function kvSet(k: string, v: unknown): Promise<void> { try { const d = await open(); await new Promise<void>((res, rej) => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); } catch { /* حافظه پر یا حالت خصوصی: فقط کش از دست می‌رود */ } }
+export function lsGet<T>(k: string, d: T): T { try { const s = localStorage.getItem("parsis." + k); return s ? (JSON.parse(s) as T) : d; } catch { return d; } }
+export function lsSet(k: string, v: unknown): void { localStorage.setItem("parsis." + k, JSON.stringify(v)); }
+export type Settings = { brsKey: string; equity: number; risk: number };
+export const settings = (): Settings => ({ brsKey: "", equity: 10_000_000_000, risk: 0.01, ...lsGet<Partial<Settings>>("settings", {}) });

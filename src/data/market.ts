@@ -88,8 +88,8 @@ async function complete(rows: Row[]): Promise<Market> {
     else for (const r of rows) r.liq = lv[r.ins];
     return { ...base, rows, traded, session: null };
   }
-  const probe = rows.filter((r) => r.nav && classify(r.symbol, r.name) === "gold").slice(0, 4), days = await Promise.all(probe.map((r) => retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${r.ins}/1`).then((j) => Math.max(0, ...((j.closingPriceDaily ?? []) as J[]).map((x) => n(x.dEven))), () => 0)));
-  const d = Math.max(0, ...days), session = d ? iso(d) : null, snap = await kvGet<{ day: string; rows: Row[] }>("snap");
+  const probe = rows.filter((r) => r.nav && classify(r.symbol, r.name) === "gold").slice(0, 4), days = await Promise.all(probe.map((r) => retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${r.ins}/8`).then((j) => lastOf((j.closingPriceDaily ?? []) as J[])?.day ?? "", () => "")));
+  const session = days.sort().pop() || null, snap = await kvGet<{ day: string; rows: Row[] }>("snap");
   if (session && snap?.day === session) { const now = new Map(rows.map((r) => [r.ins, r])); return { ...base, traded, session, rows: snap.rows.map((r) => ({ ...r, nav: now.get(r.ins)?.nav ?? r.nav })) }; }
   for (const r of rows) r.liq = lv[r.ins];
   return { ...base, rows, traded, session };
@@ -105,13 +105,12 @@ export async function fillSession(m: Market, rows: Row[]): Promise<void> {
 }
 export async function fillFlow(m: Market, rows: Row[], label: string): Promise<void> {
   if (m.traded || !m.session) return; const list = rows.filter((r) => r.nb === null && r.value > 0), day = m.session.replace(/-/g, ""); if (!list.length) return;
-  let i = 0, bad = 0; say({ label, done: 0, total: list.length });
-  await pool(list, 6, async (r) => {
-    const k = "f:" + r.ins; let c = await kvGet<{ day: string; v: J }>(k);
-    if (c?.day !== day) { c = null; if (bad < 8) try { const j = await retry(`${B}/ClientType/GetClientTypeHistory/${r.ins}/${day}`, 15000), v = Array.isArray(j.clientType) ? j.clientType[0] : j.clientType; if (v) { c = { day, v }; void kvSet(k, c); } bad = 0; } catch { bad++; } }
-    if (c && n(c.v.buy_I_Count) + n(c.v.buy_N_Count) > 0) { const v = c.v; r.rb = n(v.buy_I_Value); r.rs = n(v.sell_I_Value); r.nb = n(v.buy_I_Count); r.ns = n(v.sell_I_Count); r.lb = n(v.buy_N_Value); r.ls = n(v.sell_N_Value); }
-    say({ done: ++i });
-  });
+  // نشانی تک‌روز روی بعضی شبکه‌ها باز نمی‌شود ⇒ اگر نمونه اول نیامد، تاریخچه کامل (سنگین‌تر، پس فقط ۶۰ نماد پرمعامله)
+  const url = `${B}/ClientType/GetClientTypeHistory/`, cached = new Map<string, J>(); await Promise.all(list.map(async (r) => { const c = await kvGet<{ day: string; v: J }>("f:" + r.ins); if (c?.day === day) cached.set(r.ins, c.v); }));
+  const need = list.filter((r) => !cached.has(r.ins)).sort((a, b) => b.value - a.value), pickDay = (j: J) => { const a = Array.isArray(j.clientType) ? (j.clientType as J[]) : j.clientType ? [j.clientType as J] : []; return a.find((x) => String(x.recDate) === day) ?? null; };
+  const single = need.length > 0 && !!(await getJson(url + `${need[0].ins}/${day}`, 10000).then(pickDay, () => null)), go = single ? need : need.slice(0, 60); let i = 0, bad = 0; if (go.length) say({ label, done: 0, total: go.length });
+  await pool(go, 4, async (r) => { if (bad < 10) try { const v = pickDay(await getJson(url + r.ins + (single ? `/${day}` : ""), 25000)); if (v) { cached.set(r.ins, v); void kvSet("f:" + r.ins, { day, v }); } bad = 0; } catch { bad++; } say({ done: ++i }); });
+  for (const r of list) { const v = cached.get(r.ins); if (v && n(v.buy_I_Count) + n(v.buy_N_Count) > 0) { r.rb = n(v.buy_I_Value); r.rs = n(v.sell_I_Value); r.nb = n(v.buy_I_Count); r.ns = n(v.sell_I_Count); r.lb = n(v.buy_N_Value); r.ls = n(v.sell_N_Value); } }
   say({ label: "", done: 0, total: 0 });
 }
 const iso = (d: unknown) => { const s = String(d); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; };
@@ -130,6 +129,7 @@ export function adjust(rows: J[]): Series {
 }
 type Last = { day: string; value: number; volume: number; last: number; close: number; prev: number };
 type Cached = { s: string; len: number; at: number; h: Series; last: Last | null };
+const upTo = (h: Series, day?: string): Series => { let k = h.d.length; if (day) while (k && h.d[k - 1] > day) k--; return k === h.d.length ? h : { d: h.d.slice(0, k), v: h.v.slice(0, k) }; };
 /** آخرین روزی که واقعاً معامله شده؛ ردیف‌های خالی انتهای فهرست (روز تازه یا تعطیل) رد می‌شوند */
 export const lastOf = (R: J[]): Last | null => {
   const s = R.filter((r) => n(r.pClosing) > 0).sort((a, b) => n(b.dEven) - n(a.dEven)), val = (r: J) => n(r.qTotCap) || n(r.qTotTran5J) * n(r.pClosing), x = s.slice(0, 6).find((r) => val(r) > 0);
@@ -137,11 +137,11 @@ export const lastOf = (R: J[]): Last | null => {
 }; const H = new Map<string, Cached>();
 export async function histories(list: { symbol: string; ins: string }[], len: number, label: string): Promise<Record<string, Series>> {
   const out: Record<string, Series> = {}, S = settled(), miss: typeof list = [], old: Record<string, Series> = {};
-  await Promise.all(list.map(async (x) => { const c = H.get(x.ins) ?? (await kvGet<Cached>("h3:" + x.ins)); if (c) H.set(x.ins, c); if (c && c.len >= len && c.s >= S) out[x.symbol] = c.h; else { miss.push(x); if (c) old[x.symbol] = c.h; } }));
+  await Promise.all(list.map(async (x) => { const c = H.get(x.ins) ?? (await kvGet<Cached>("h4:" + x.ins)); if (c) H.set(x.ins, c); if (c && c.len >= len && c.s >= S) out[x.symbol] = c.h; else { miss.push(x); if (c) old[x.symbol] = c.h; } }));
   if (!miss.length) return out;
   let i = 0, bad = 0; const one = async (x: (typeof list)[0]) => {
     if (bad >= 25) return; if (bad >= 6) await wait(1500);
-    try { const j = await getJson(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${len}`, 25000), R = (j.closingPriceDaily ?? []) as J[], h = adjust(R), c = { s: S, len, at: Date.now(), h, last: lastOf(R) }; H.set(x.ins, c); out[x.symbol] = h; if (h.v.length) void kvSet("h3:" + x.ins, c); bad = 0; diag.ok++; } catch (e) { bad++; diag.fail++; diag.error = (e as Error).message; }
+    try { const j = await getJson(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${len}`, 25000), R = (j.closingPriceDaily ?? []) as J[], last = lastOf(R), h = upTo(adjust(R), last?.day), c = { s: S, len, at: Date.now(), h, last }; H.set(x.ins, c); out[x.symbol] = h; if (h.v.length) void kvSet("h4:" + x.ins, c); bad = 0; diag.ok++; } catch (e) { bad++; diag.fail++; diag.error = (e as Error).message; }
   };
   say({ label, done: 0, total: miss.length }); await pool(miss, 4, async (x) => { await one(x); say({ done: ++i }); });
   // دور دوم آرام‌تر برای آن‌هایی که بورس رد کرده
@@ -178,8 +178,8 @@ export async function chain(m: Market, rf: number): Promise<Opt[]> {
   const pick = all.filter((o) => o.ins && o.oi > 0 && o.days_left > 0 && Math.abs(Math.log(o.strike / o.spot)) < 0.45).sort((a, b) => b.oi - a.oi).slice(0, 220), out: Opt[] = []; let i = 0, bad = 0; say({ label: "آخرین معامله آپشن‌ها", done: 0, total: pick.length });
   await pool(pick, 6, async (o) => {
     const k = "o:" + o.ins; let l = await kvGet<Last>(k);
-    if (l?.day !== m.session) { l = null; if (bad < 8) try { l = lastOf(((await retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${o.ins}/1`, 15000)).closingPriceDaily ?? []) as J[]); if (l) void kvSet(k, l); bad = 0; } catch { bad++; } }
-    if (l && l.day === m.session && l.value > 0 && l.last > 0) out.push(enrich({ ...o, spot: mk.get(o.underlying)?.last ?? o.spot, bid: l.last, ask: l.last, bidVol: null, askVol: null, last: l.last, value: l.value, uaAsk: null, uaBlocked: true }, rf));
+    if (l?.day !== m.session) { l = null; if (bad < 8) try { l = lastOf(((await retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${o.ins}/8`, 15000)).closingPriceDaily ?? []) as J[]); if (l) void kvSet(k, l); bad = 0; } catch { bad++; } }
+    if (l && l.day === m.session && l.value > 0 && l.last > 0) out.push(enrich({ ...o, spot: mk.get(o.underlying)?.last ?? o.spot, ...(o.bid && o.ask && o.ask >= o.bid ? {} : { bid: l.last, ask: l.last, bidVol: null, askVol: null }), last: l.last, value: l.value, uaBlocked: true }, rf));
     say({ done: ++i });
   });
   say({ label: "", done: 0, total: 0 }); return out;
@@ -192,13 +192,13 @@ export async function clientHistory(ins: string): Promise<{ day: string; power: 
 
 /** گزارش عیب‌یابی: پاسخ خام بورس برای چند نماد. فقط داده عمومی بازار؛ دارایی و کلید در آن نیست. */
 export async function report(): Promise<string> {
-  const out: string[] = [`parsis v3 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";
+  const out: string[] = [`parsis v4 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";
   const go = async (t: string, u: string, f: (j: J) => unknown) => { const a = Date.now(); try { const j = await getJson(B + u, 30000); out.push(`${t} [${Date.now() - a}ms] ${cut(f(j))}`); } catch (e) { out.push(`${t} [${Date.now() - a}ms] ERROR ${(e as Error).message}`); } };
   let g: J | undefined, k: J | undefined;
   await go("watch", "/ClosingPrice/GetMarketWatch?market=0&industrialGroup=&paperTypes%5B0%5D=1&showTraded=false&withBestLimits=true", (j) => { const w = (j.marketwatch ?? []) as J[]; g = w.find((r) => norm(r.lva) === "عیار"); k = w.find((r) => norm(r.lva) === "فولاد"); return { n: w.length, stocks: w.filter((r) => isStock(r.insID)).length, navs: w.filter((r) => n(r.pRedTran) > 0).length, traded: w.filter((r) => n(r.qtc) > 0).length, mcap: w.filter((r) => n(r.ztd) > 0).length }; });
   out.push("عیار " + cut(g, 700), "فولاد " + cut(k, 700)); const day = (status.session ?? "").replace(/-/g, "");
-  for (const [t, r] of [["عیار", g], ["فولاد", k]] as const) if (r) { const c = r.insCode; await go(t + " hist1", `/ClosingPrice/GetClosingPriceDailyList/${c}/1`, (j) => j); await go(t + " hist300", `/ClosingPrice/GetClosingPriceDailyList/${c}/300`, (j) => { const R = (j.closingPriceDaily ?? []) as J[]; return { keys: Object.keys(j), n: R.length, first: R[0], last: R[R.length - 1]?.dEven }; }); if (day) await go(t + " flow", `/ClientType/GetClientTypeHistory/${c}/${day}`, (j) => j); }
+  for (const [t, r] of [["عیار", g], ["فولاد", k]] as const) if (r) { const c = r.insCode; await go(t + " hist1", `/ClosingPrice/GetClosingPriceDailyList/${c}/2`, (j) => j.closingPriceDaily?.[1]); await go(t + " hist300", `/ClosingPrice/GetClosingPriceDailyList/${c}/300`, (j) => { const R = (j.closingPriceDaily ?? []) as J[]; return { keys: Object.keys(j), n: R.length, first: R[0], last: R[R.length - 1]?.dEven }; }); if (day) { await go(t + " flow", `/ClientType/GetClientTypeHistory/${c}/${day}`, (j) => j); await go(t + " flowAll", `/ClientType/GetClientTypeHistory/${c}`, (j) => ({ n: j.clientType?.length, x: j.clientType?.[0] })); } }
   await go("options", "/Instrument/GetInstrumentOptionMarketWatch/1", (j) => ({ n: j.instrumentOptMarketWatch?.length, x: j.instrumentOptMarketWatch?.[0] }));
-  if (mem) out.push(`rows=${mem.rows.length} value>0=${mem.rows.filter((r) => r.value > 0).length} liq>0=${mem.rows.filter((r) => (r.liq ?? 0) > 0).length} funds=${mem.rows.filter((r) => r.nav).length} fixed=${mem.rows.filter((r) => r.nav && classify(r.symbol, r.name) === "fixed").length} hist=${H.size} withLast=${[...H.values()].filter((c) => c.last).length}`);
+  if (mem) out.push(`rows=${mem.rows.length} value>0=${mem.rows.filter((r) => r.value > 0).length} liq>0=${mem.rows.filter((r) => (r.liq ?? 0) > 0).length} funds=${mem.rows.filter((r) => r.nav).length} fixed=${mem.rows.filter((r) => r.nav && classify(r.symbol, r.name) === "fixed").length} hist=${H.size} withLast=${[...H.values()].filter((c) => c.last).length} flow=${mem.rows.filter((r) => r.nb !== null).length}`);
   return out.join("\n\n");
 }

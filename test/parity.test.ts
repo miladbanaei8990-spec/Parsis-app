@@ -42,6 +42,8 @@ describe("خواندن داده زنده", () => {
   it("آخرین جلسه: ردیف خالی روز تازه رد می‌شود و نبود ارزش از حجم ساخته می‌شود", () => {
     const L = [{ dEven: 20261223, pClosing: 105, qTotCap: 0, qTotTran5J: 0 }, { dEven: 20261222, pClosing: 105, pDrCotVal: 106, priceYesterday: 100, qTotTran5J: 10 }, { dEven: 20261221, pClosing: 100, qTotCap: 5 }];
     expect(lastOf(L)).toMatchObject({ day: "2026-12-22", value: 1050, last: 106, prev: 100 }); expect(lastOf([L[0]])).toBeNull();
+    // پاسخ واقعی «فولاد» ساعت ۲:۱۶ بامداد ۲ دی ۱۴۰۵: ردیف ۱ دی فقط پیش‌گشایش است
+    expect(lastOf([{ priceYesterday: 5860, dEven: 20261222, hEven: 71032, pClosing: 5860, pDrCotVal: 5950, qTotTran5J: 0, qTotCap: 0 }, { dEven: 20261221, pClosing: 5860, pDrCotVal: 5950, priceYesterday: 5800, qTotTran5J: 100, qTotCap: 586000 }])!.day).toBe("2026-12-21");
   });
   it("آپشن: آخرین معامله پایه، نه پایانی", () => { const o = parseOptions([{ strikePrice: 900, endDate: "20270101", lval30_UA: "اهرم", pDrCotVal_UA: 1010, pClosing_UA: 1000, remainedDay: 30, contractSize: 1000, lVal18AFC_C: "ضهرم", lVal18AFC_P: "طهرم", pMeDem_C: 150, pMeOf_C: 154, qTotTran5J_C: 5, pDrCotVal_C: 151, pClosing_C: 149, qTotCap_C: 5, pMeDem_P: 0, pMeOf_P: 0, pClosing_P: 20 }], new Map(), 0.3); expect(o.map((x) => [x.symbol, x.spot, x.bid, x.last])).toEqual([["ضهرم", 1010, 150, 151], ["طهرم", 1010, null, 20]]); expect(o[0].iv).toBeGreaterThan(0); });
 });

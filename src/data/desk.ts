@@ -37,7 +37,7 @@ export const funds = () => once("funds", async (m): Promise<Funds & { hist: Reco
   const hist = { ...(await gold()).hist, ...(await M.histories(want, 260, "تاریخچه صندوق‌ها")) }; await M.fillSession(m, f); return { ...allFunds(m.rows, hist), hist };
 });
 export const stocks = () => once("stocks", async (m): Promise<Stocks & { hist: Record<string, Series>; pending: number }> => {
-  const S = m.rows.filter((r) => r.stock && (r.mcap ?? 0) > 0), known = S.filter((r) => liqOf(r) >= 3e10).length >= 60, cand = known ? pickUniverse(m.rows) : S.sort((a, b) => b.mcap! - a.mcap!).slice(0, 160), [ew, hist] = await Promise.all([M.index("ew"), M.histories(cand, 300, "تاریخچه سهم‌های پرمعامله")]); await M.fillSession(m, cand);
+  const S = m.rows.filter((r) => r.stock), known = S.filter((r) => liqOf(r) >= 3e10).length >= 60, cand = known ? pickUniverse(m.rows) : S.sort((a, b) => (b.mcap ?? 0) - (a.mcap ?? 0)).slice(0, 160), [ew, hist] = await Promise.all([M.index("ew"), M.histories(cand, 300, "تاریخچه سهم‌های پرمعامله")]); await M.fillSession(m, cand);
   const u = pickUniverse(m.rows); await M.fillFlow(m, u, "حقیقی و حقوقی سهم‌ها"); const s = settings(), r = screen(m.rows, hist, ew, s.equity, s.risk); return { ...r, hist, pending: u.filter((x) => !hist[x.symbol]).length };
 });
 const rf = async () => { try { return (await funds()).market_rf ?? RF; } catch { return RF; } };

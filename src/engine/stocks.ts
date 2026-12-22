@@ -18,7 +18,7 @@ export type StockRow = { symbol: string; name: string; sector: string; last: num
   plan: { entry: number; stop: number; target: number; hold_days: number; exit: number; loss: number; qty: number; value: number }; t: NonNullable<ReturnType<typeof tech>>; tape: Tape; tomorrow: { up_room: number; down_room: number }; pe: Num; sector_pe: Num };
 const sg = (x: number) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(0)}%`;
 
-export const pickUniverse = (rows: Row[]) => rows.filter((r) => r.stock && liqOf(r) >= MIN_VALUE && (r.mcap ?? 0) > 0).sort((a, b) => liqOf(b) - liqOf(a)).slice(0, UNIVERSE);
+export const pickUniverse = (rows: Row[]) => rows.filter((r) => r.stock && liqOf(r) >= MIN_VALUE && (r.mcap ?? 1) > 0).sort((a, b) => liqOf(b) - liqOf(a)).slice(0, UNIVERSE);
 export function screen(rows: Row[], hist: Record<string, Series>, ew: Series, equity = 1e10, risk = 0.01) {
   const uni = pickUniverse(rows), idx = new Map(ew.d.map((d, i) => [d, ew.v[i]])), med: Record<string, Num> = {};
   for (const s of new Set(uni.map((r) => r.sector))) { const p = uni.filter((r) => r.sector === s && pos(r.pe) && r.pe < 200).map((r) => r.pe); med[s] = p.length >= 3 ? median(p) : null; }

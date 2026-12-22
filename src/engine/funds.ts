@@ -111,9 +111,11 @@ export type GoldRow = Tape & ReturnType<typeof histStats> & { symbol: string; na
   power_pctl: Num; vol_ratio: Num; real_net_5d: Num; liquid: boolean; verdict: string; why: string[]; history_days: number };
 const pc = (x: number, d = 0) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(d)}%`;
 
+/** روزهای انتهایی که کمتر از نیمی از صندوق‌ها قیمت دارند (ردیف زودهنگام یک صندوق) کنار می‌روند */
+function trim(p: Panel): Panel { const C = Object.values(p.cols); let n = p.dates.length; while (n > 1 && C.filter((c) => ok(c[n - 1])).length < C.length / 2) n--; return n === p.dates.length ? p : { dates: p.dates.slice(0, n), cols: Object.fromEntries(Object.entries(p.cols).map(([k, c]) => [k, c.slice(0, n)])) }; }
 export function goldTable(rows: Row[], hist: Record<string, Series>, tapes: Record<string, TapeDay[]>, today: string, traded: boolean) {
   const uni = rows.filter((r) => r.nav && classify(r.symbol, r.name) === "gold"), have = uni.filter((r) => hist[r.symbol]?.v.length > 30);
-  const live = panel(Object.fromEntries(have.map((r) => [r.symbol, traded ? withLive(hist[r.symbol], r.last, today) : hist[r.symbol]])));
+  const live = trim(panel(Object.fromEntries(have.map((r) => [r.symbol, traded ? withLive(hist[r.symbol], r.last, today) : hist[r.symbol]]))));
   const dev = deviations(live), n = live.dates.length, raw: Record<string, number> = {}, sd: Record<string, Num> = {}, cnt: Record<string, number> = {};
   for (const r of have) { const c = dev.cols[r.symbol], w = c.slice(Math.max(0, n - 1 - LOOK), n - 1).filter(ok); cnt[r.symbol] = c.filter(ok).length - 1; if (w.length >= 30 && ok(c[n - 1])) { raw[r.symbol] = (c[n - 1] as number) - mean(w)!; sd[r.symbol] = std(w); } }
   const med = median(Object.values(raw)) ?? 0, past: Panel = { dates: dev.dates.slice(0, -1), cols: Object.fromEntries(Object.entries(dev.cols).map(([k, c]) => [k, c.slice(0, -1)])) }, phi = persistence(relative(past));

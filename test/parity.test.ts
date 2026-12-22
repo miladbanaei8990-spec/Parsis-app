@@ -6,7 +6,7 @@ import * as R from "../src/engine/rules";
 import { putsFor } from "../src/engine/options";
 import { invVol } from "../src/engine/portfolio";
 import { tech } from "../src/engine/stocks";
-import { adjust, parseOptions, parseWatch } from "../src/data/market";
+import { adjust, lastOf, parseOptions, parseWatch } from "../src/data/market";
 // مرجع: موتور پایتون (scripts/app_fixture.py). هر اختلاف یعنی یکی از دو نسخه خراب است.
 const X = fx as any;
 function same(a: any, b: any, path = "", tol = 1e-7): void {
@@ -39,6 +39,10 @@ describe("خواندن داده زنده", () => {
     expect(r[0]).toMatchObject({ sector: "فلزات", bid: 1005, ask: 1012, bidVol: 7, b5: 10, a5: 12, last: 1010, pe: 10.1, rb: 6030, nb: 2 }); expect(r[2].last).toBe(1000); expect(r[1].rb).toBeNull();
   });
   it("تعدیل سود، تجزیه واحد و ترتیب", () => { const h = adjust([{ dEven: 20240104, pClosing: 105, priceYesterday: 100 }, { dEven: 20240103, pClosing: 100, priceYesterday: 90 }, { dEven: 20240102, pClosing: 1000, priceYesterday: 999 }, { dEven: 20240101, pClosing: 990, priceYesterday: 1 }]); expect(h.d[0]).toBe("2024-01-01"); expect(h.v.map((x) => +x.toFixed(4))).toEqual([89.1, 90, 100, 105]); });
+  it("آخرین جلسه: ردیف خالی روز تازه رد می‌شود و نبود ارزش از حجم ساخته می‌شود", () => {
+    const L = [{ dEven: 20261223, pClosing: 105, qTotCap: 0, qTotTran5J: 0 }, { dEven: 20261222, pClosing: 105, pDrCotVal: 106, priceYesterday: 100, qTotTran5J: 10 }, { dEven: 20261221, pClosing: 100, qTotCap: 5 }];
+    expect(lastOf(L)).toMatchObject({ day: "2026-12-22", value: 1050, last: 106, prev: 100 }); expect(lastOf([L[0]])).toBeNull();
+  });
   it("آپشن: آخرین معامله پایه، نه پایانی", () => { const o = parseOptions([{ strikePrice: 900, endDate: "20270101", lval30_UA: "اهرم", pDrCotVal_UA: 1010, pClosing_UA: 1000, remainedDay: 30, contractSize: 1000, lVal18AFC_C: "ضهرم", lVal18AFC_P: "طهرم", pMeDem_C: 150, pMeOf_C: 154, qTotTran5J_C: 5, pDrCotVal_C: 151, pClosing_C: 149, qTotCap_C: 5, pMeDem_P: 0, pMeOf_P: 0, pClosing_P: 20 }], new Map(), 0.3); expect(o.map((x) => [x.symbol, x.spot, x.bid, x.last])).toEqual([["ضهرم", 1010, 150, 151], ["طهرم", 1010, null, 20]]); expect(o[0].iv).toBeGreaterThan(0); });
 });
 describe("حباب نسبی از خود قیمت", () => {

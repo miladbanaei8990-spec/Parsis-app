@@ -27,3 +27,4 @@ select,.fld input:not([type=range]) { min-height:44px; background:var(--bg); bor
 .chart { margin:8px 0 0; } .chart svg { width:100%; display:block; touch-action:pan-y; direction:ltr; } .chart figcaption { display:flex; flex-wrap:wrap; gap:2px 14px; font-size:12.5px; } .chart i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:5px; } .cur { stroke:var(--muted); stroke-width:1; vector-effect:non-scaling-stroke; opacity:.5; } .zero { stroke:var(--line); vector-effect:non-scaling-stroke; }
 .skel { height:84px; border-radius:14px; margin-bottom:10px; background:var(--card); animation:p 1.4s ease-in-out infinite; } @keyframes p { 50% { opacity:.45; } }
 @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
+textarea { width:100%; margin-top:10px; padding:10px; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--muted); font:12px/1.6 monospace; }

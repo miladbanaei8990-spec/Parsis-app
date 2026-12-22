@@ -22,7 +22,7 @@ export function invVol(items: { vol: Num; target: number }[], total: number, cap
 }
 type Cand = { symbol: string; name: string; price: number; ask: Num; vol: Num; why: string };
 function pick(st: Stocks, gd: Gold, fn: Funds, m: Record<Cls, number>): [Item[], string[]] {
-  const out: Item[] = [], notes: string[] = [], F = fn.rows.filter((x) => x.value > 0);
+  const out: Item[] = [], notes: string[] = [], F = fn.rows.filter((x) => x.liq > 0);
   const add = (cls: Cls, c: Cand[], cap: number) => {
     if (!m[cls]) return; const rows = c.slice(0, N[cls]);
     if (!rows.length) { notes.push(`برای «${CLS[cls]}» گزینه مناسبی نبود؛ سهمش به درآمد ثابت رفت.`); m.fixed += m[cls]; return; }

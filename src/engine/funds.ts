@@ -24,6 +24,7 @@ export function classify(symbol: string, name: string): string {
   return n.includes("کالا") ? "commodity" : "other";
 }
 
+export const liqOf = (r: { value: number; liq?: number }) => Math.max(r.value, r.liq ?? 0);
 export function tape(r: Row): Tape {
   const good = pos(r.bid) && pos(r.ask) && r.ask > r.bid;
   return {
@@ -121,7 +122,7 @@ export function goldTable(rows: Row[], hist: Record<string, Series>, tapes: Reco
     const bubble = r.last / r.nav! - 1, z = raw[s] !== undefined && sd[s] ? raw[s] / sd[s]! : null;
     return { symbol: s, name: r.name, price: r.last, nav: r.nav!, bubble, bubble_avg60: bb.length >= 30 ? mean(bb) : null, bubble_z: z, bubble_pctl: bb.length >= 30 ? bb.filter((x) => x <= bubble).length / bb.length : null, rel: raw[s] !== undefined ? raw[s] - med : null,
       change: r.prev ? r.last / r.prev - 1 : null, value: r.value, ...t, ...histStats((hist[s] ? (traded ? withLive(hist[s], r.last, today) : hist[s]) : { d: [], v: [] }).v), r5_vs_group: null, power_pctl: pw.length >= 20 && pos(t.power) ? pw.filter((x) => x <= t.power!).length / pw.length : null,
-      vol_ratio: vs.length >= 10 && r.value ? r.value / median(vs)! : null, real_net_5d: fl.length >= 3 ? sum(fl) : null, liquid: r.value >= MIN_VALUE, verdict: "", why: [], history_days: Math.max(cnt[s] ?? 0, 0) };
+      vol_ratio: vs.length >= 10 && r.value ? r.value / median(vs)! : null, real_net_5d: fl.length >= 3 ? sum(fl) : null, liquid: liqOf(r) >= MIN_VALUE, verdict: "", why: [], history_days: Math.max(cnt[s] ?? 0, 0) };
   });
   const m5 = median(out.map((x) => x.r5));
   for (const x of out) { x.r5_vs_group = x.r5 !== null && m5 !== null ? x.r5 - m5 : null; [x.verdict, x.why] = verdict(x); }
@@ -151,12 +152,12 @@ export function switches(rows: SwRow[], phi: Num, held: string[] | null, horizon
   return out.sort((x, y) => y.net - x.net);
 }
 
-export type FundRow = Tape & { symbol: string; name: string; cls: string; cls_fa: string; price: number; nav: number; bubble: number; change: Num; value: number; annual_63: Num; r5: Num; r21: Num; r63: Num; r245: Num; vol: Num; dd: Num };
+export type FundRow = Tape & { symbol: string; name: string; cls: string; cls_fa: string; price: number; nav: number; bubble: number; change: Num; value: number; liq: number; annual_63: Num; r5: Num; r21: Num; r63: Num; r245: Num; vol: Num; dd: Num };
 export function allFunds(rows: Row[], hist: Record<string, Series>) {
   const out: FundRow[] = rows.filter((r) => r.nav).map((r) => {
     const cls = classify(r.symbol, r.name), h = hist[r.symbol], s = h && h.v.length > 5 ? histStats(h.v) : null;
-    return { symbol: r.symbol, name: r.name, cls, cls_fa: CLASSES[cls], price: r.last, nav: r.nav!, bubble: r.last / r.nav! - 1, change: r.prev ? r.last / r.prev - 1 : null, value: r.value, annual_63: s?.r63 != null ? (1 + s.r63) ** (245 / 63) - 1 : null, ...tape(r), r5: s?.r5 ?? null, r21: s?.r21 ?? null, r63: s?.r63 ?? null, r245: s?.r245 ?? null, vol: s?.vol ?? null, dd: s?.dd ?? null };
-  }).sort((a, b) => b.value - a.value);
+    return { symbol: r.symbol, name: r.name, cls, cls_fa: CLASSES[cls], price: r.last, nav: r.nav!, bubble: r.last / r.nav! - 1, change: r.prev ? r.last / r.prev - 1 : null, value: r.value, liq: liqOf(r), annual_63: s?.r63 != null ? (1 + s.r63) ** (245 / 63) - 1 : null, ...tape(r), r5: s?.r5 ?? null, r21: s?.r21 ?? null, r63: s?.r63 ?? null, r245: s?.r245 ?? null, vol: s?.vol ?? null, dd: s?.dd ?? null };
+  }).sort((a, b) => b.liq - a.liq);
   const fx = out.filter((x) => x.cls === "fixed" && x.annual_63 !== null && (x.vol ?? 1) < 0.05).map((x) => x.annual_63);
   return { rows: out, classes: Object.fromEntries(Object.keys(CLASSES).map((k) => [k, out.filter((x) => x.cls === k).length])), market_rf: fx.length >= 3 ? median(fx) : null, rf_funds: fx.length };
 }

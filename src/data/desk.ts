@@ -1,5 +1,5 @@
 // هماهنگ‌کننده: داده زنده ⇒ موتورها ⇒ صفحه‌ها. نتیجه‌ها تا تازه شدن بازار نگه داشته می‌شوند.
-import { BT, Gold, Funds, TapeDay, allFunds, classify, deviations, goldTable, simulate, switches, tape } from "../engine/funds";
+import { BT, Gold, Funds, TapeDay, allFunds, classify, deviations, goldTable, liqOf, simulate, switches, tape } from "../engine/funds";
 import { Num, Series, panel, pos, mean, std } from "../engine/math";
 import { carry, putsFor } from "../engine/options";
 import { Args, Port, build } from "../engine/portfolio";
@@ -16,8 +16,9 @@ export const refresh = async () => { await M.market(true); };
 // ---------- طلا ----------
 const goldRows = (m: M.Market) => m.rows.filter((r) => r.nav && classify(r.symbol, r.name) === "gold");
 export const gold = () => once("gold", async (m): Promise<Gold & { hist: Record<string, Series> }> => {
-  const g = goldRows(m), hist = await M.histories(g, 700, "تاریخچه صندوق‌های طلا"), T: Record<string, TapeDay[]> = {}, day = M.today();
-  await Promise.all(g.map(async (r) => { const old = (await kvGet<TapeDay[]>("t:" + r.symbol)) ?? []; T[r.symbol] = old; if (m.source === "tsetmc" && r.value > 0 && !M.isOpen() && !old.some((x) => x.day === day) && hist[r.symbol]?.d.includes(day)) { const t = tape(r); T[r.symbol] = [...old, { day, power: t.power, value: r.value, real_net: t.real_net, bubble: r.last / r.nav! - 1 }].slice(-260); void kvSet("t:" + r.symbol, T[r.symbol]); } }));
+  const g = goldRows(m), hist = await M.histories(g, 700, "تاریخچه صندوق‌های طلا");
+  await M.fillSession(m, g); await M.fillFlow(m, g, "حقیقی و حقوقی صندوق‌های طلا"); const T: Record<string, TapeDay[]> = {}, day = M.today();
+  await Promise.all(g.map(async (r) => { const old = (await kvGet<TapeDay[]>("t:" + r.symbol)) ?? []; T[r.symbol] = old; if (m.source === "tsetmc" && m.traded && r.value > 0 && !M.isOpen() && !old.some((x) => x.day === day) && hist[r.symbol]?.d.includes(day)) { const t = tape(r); T[r.symbol] = [...old, { day, power: t.power, value: r.value, real_net: t.real_net, bubble: r.last / r.nav! - 1 }].slice(-260); void kvSet("t:" + r.symbol, T[r.symbol]); } }));
   return { ...goldTable(m.rows, hist, T, day, M.isOpen() && m.traded), hist };
 });
 export const goldBacktest = (k = 1) => once("bt" + k, async (): Promise<BT> => { const px = panel((await gold()).hist); return simulate(deviations(px), px, k); });
@@ -32,14 +33,15 @@ export async function flowContext(symbol: string) {
 }
 // ---------- صندوق‌ها، سهام، آپشن ----------
 export const funds = () => once("funds", async (m): Promise<Funds & { hist: Record<string, Series> }> => {
-  const f = m.rows.filter((r) => r.nav && classify(r.symbol, r.name) !== "gold").sort((a, b) => b.value - a.value), cls = (r: (typeof f)[0]) => classify(r.symbol, r.name), want = [...f.filter((r) => cls(r) === "fixed").slice(0, 25), ...f.filter((r) => cls(r) !== "fixed").slice(0, 45)];
-  const hist = { ...(await gold()).hist, ...(await M.histories(want, 260, "تاریخچه صندوق‌ها")) }; return { ...allFunds(m.rows, hist), hist };
+  const f = m.rows.filter((r) => r.nav && classify(r.symbol, r.name) !== "gold").sort((a, b) => liqOf(b) - liqOf(a) || (b.mcap ?? 0) - (a.mcap ?? 0)), full = f.filter((r) => liqOf(r) > 0).length < 60, cls = (r: (typeof f)[0]) => classify(r.symbol, r.name), want = [...f.filter((r) => cls(r) === "fixed").slice(0, full ? 40 : 25), ...f.filter((r) => cls(r) !== "fixed").slice(0, full ? 80 : 45)];
+  const hist = { ...(await gold()).hist, ...(await M.histories(want, 260, "تاریخچه صندوق‌ها")) }; await M.fillSession(m, f); return { ...allFunds(m.rows, hist), hist };
 });
 export const stocks = () => once("stocks", async (m): Promise<Stocks & { hist: Record<string, Series>; pending: number }> => {
-  const u = pickUniverse(m.rows), [ew, hist] = await Promise.all([M.index("ew"), M.histories(u, 300, "تاریخچه سهم‌های پرمعامله")]), s = settings(), r = screen(m.rows, hist, ew, s.equity, s.risk); return { ...r, hist, pending: u.filter((x) => !hist[x.symbol]).length };
+  const S = m.rows.filter((r) => r.stock && (r.mcap ?? 0) > 0), known = S.filter((r) => liqOf(r) >= 3e10).length >= 60, cand = known ? pickUniverse(m.rows) : S.sort((a, b) => b.mcap! - a.mcap!).slice(0, 160), [ew, hist] = await Promise.all([M.index("ew"), M.histories(cand, 300, "تاریخچه سهم‌های پرمعامله")]); await M.fillSession(m, cand);
+  const u = pickUniverse(m.rows); await M.fillFlow(m, u, "حقیقی و حقوقی سهم‌ها"); const s = settings(), r = screen(m.rows, hist, ew, s.equity, s.risk); return { ...r, hist, pending: u.filter((x) => !hist[x.symbol]).length };
 });
 const rf = async () => { try { return (await funds()).market_rf ?? RF; } catch { return RF; } };
-export const options = () => once("options", async (m): Promise<Opt[]> => M.parseOptions(await M.optionRows(), new Map(m.rows.map((r) => [r.symbol, r])), RF));
+export const options = () => once("options", async (m): Promise<Opt[]> => M.chain(m, RF));
 export const optionCarry = async () => carry(await options(), await rf());
 export async function insurable() { const o = await options(), v: Record<string, number> = {}; for (const x of o) if (x.kind === "put") v[x.underlying] = (v[x.underlying] ?? 0) + x.value; return Object.entries(v).sort((a, b) => b[1] - a[1]).map(([k]) => k); }
 export const insure = async (s: string) => putsFor(await options(), s).slice(0, 25);

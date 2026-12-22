@@ -2,6 +2,7 @@
 // نام فیلدها با پاسخ‌های واقعی ثبت‌شده در پروژه پارسیس و کتابخانه‌های oxtapus و tsetmc تطبیق داده شده است.
 import type { Series } from "../engine/math";
 import { enrich } from "../engine/options";
+import { classify } from "../engine/funds";
 import type { Opt, Row } from "../engine/types";
 import { kvGet, kvSet, lsGet, lsSet, settings } from "./db";
 const B = "https://cdn.tsetmc.com/api";
@@ -18,8 +19,8 @@ export const isOpen = () => { const { day, min } = parts(), w = new Date(day + "
 const settled = () => { const { day, min } = parts(), d = new Date(day + "T00:00:00Z"); if (min < 840) d.setUTCDate(d.getUTCDate() - 1); while ([4, 5].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
 
 // ---------- شبکه ----------
-export type Status = { source: "tsetmc" | "brsapi" | null; at: number | null; done: number; total: number; label: string; error: string | null };
-export const status: Status = { source: null, at: null, done: 0, total: 0, label: "", error: null };
+export type Status = { source: "tsetmc" | "brsapi" | null; at: number | null; done: number; total: number; label: string; error: string | null; session: string | null };
+export const status: Status = { source: null, at: null, done: 0, total: 0, label: "", error: null, session: null };
 const subs = new Set<() => void>(); export const onStatus = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 const say = (s: Partial<Status>) => { Object.assign(status, s); subs.forEach((f) => f()); };
 export class Offline extends Error {}
@@ -36,9 +37,9 @@ export function parseWatch(mw: J[], ct: J[], sectors: Record<string, string>): R
   const C = new Map(ct.map((c) => [String(c.insCode), c])), out: Row[] = [];
   for (const r of mw) {
     const close = n(r.pcl), stock = isStock(r.insID), nav = stock ? null : nz(r.pRedTran); if (close <= 0 || (!stock && !nav)) continue;
-    const vol = n(r.qtj), last = vol > 0 ? n(r.pdv) || close : close, L = ((r.blDs ?? []) as J[]).slice().sort((a, b) => n(a.n) - n(b.n)), a = L[0], c = C.get(String(r.insCode)), px = vol > 0 ? n(r.qtc) / vol : last, eps = Number(r.eps), has = L.length > 0;
+    const vol = n(r.qtj), last = vol > 0 ? n(r.pdv) || close : close, L = ((r.blDs ?? []) as J[]).slice().sort((a, b) => n(a.n) - n(b.n)), a = L[0], c0 = C.get(String(r.insCode)), c = c0 && n(c0.buy_CountI) + n(c0.buy_CountN) > 0 ? c0 : null, px = vol > 0 ? n(r.qtc) / vol : last, eps = Number(r.eps), has = L.length > 0;
     out.push({ symbol: norm(r.lva), name: norm(r.lvc), ins: String(r.insCode), sector: sectors[String(n(r.csv))] ?? "سایر", stock, last, close, prev: n(r.py) || close, volume: vol, value: n(r.qtc), mcap: n(r.ztd) * close || null, nav, max: nz(r.pMax), min: nz(r.pMin), pe: Number.isFinite(eps) && eps !== 0 && r.eps != null ? last / eps : null,
-      bid: a ? nz(a.pmd) : null, ask: a ? nz(a.pmo) : null, bidVol: a ? n(a.qmd) : null, askVol: a ? n(a.qmo) : null, b5: has ? L.slice(0, 5).reduce((s, x) => s + n(x.qmd), 0) : null, a5: has ? L.slice(0, 5).reduce((s, x) => s + n(x.qmo), 0) : null,
+      bid: a ? nz(a.pmd) : null, ask: a ? nz(a.pmo) : null, bidVol: a ? n(a.qmd) : null, askVol: a ? n(a.qmo) : null, b5: has && a && (n(a.pmd) || n(a.pmo)) ? L.slice(0, 5).reduce((s, x) => s + n(x.qmd), 0) : null, a5: has && a && (n(a.pmd) || n(a.pmo)) ? L.slice(0, 5).reduce((s, x) => s + n(x.qmo), 0) : null,
       rb: c ? n(c.buy_I_Volume) * px : null, rs: c ? n(c.sell_I_Volume) * px : null, nb: c ? n(c.buy_CountI) : null, ns: c ? n(c.sell_CountI) : null, lb: c ? n(c.buy_N_Volume) * px : null, ls: c ? n(c.sell_N_Volume) * px : null });
   }
   const names = new Set(out.map((r) => r.symbol)); return out.filter((r) => { const m = /^(.+?)[0-9۰-۹]+$/.exec(r.symbol); return !(m && names.has(m[1])); });     // تابلوهای جانبی همان نماد
@@ -56,7 +57,8 @@ async function sectors(): Promise<Record<string, string>> {
   const c = await kvGet<{ at: number; v: Record<string, string> }>("sectors"); if (c && Date.now() - c.at < 7 * 864e5) return c.v;
   try { const j = await getJson(`${B}/StaticData/GetStaticData`), v = Object.fromEntries((j.staticData as J[]).filter((x) => x.type === "IndustrialGroup").map((x) => [String(n(x.code)), norm(x.name)])); await kvSet("sectors", { at: Date.now(), v }); return v; } catch { return c?.v ?? {}; }
 }
-export type Market = { rows: Row[]; at: number; source: "tsetmc" | "brsapi"; traded: boolean };
+export type Market = { rows: Row[]; at: number; source: "tsetmc" | "brsapi"; traded: boolean;
+  /** اگر امروز هنوز معامله‌ای نشده: روز آخرین جلسه که داده‌ها از آن است */ session: string | null };
 let mem: Market | null = null, flight: Promise<Market> | null = null;
 const FRESH = () => (isOpen() ? 45_000 : 600_000);
 export function market(force = false): Promise<Market> {
@@ -69,14 +71,46 @@ async function load(): Promise<Market> {
     const [mw, ct, sec] = await Promise.all([retry(`${B}/ClosingPrice/GetMarketWatch?market=0&industrialGroup=&paperTypes%5B0%5D=1&showTraded=false&withBestLimits=true`, 40000), retry(`${B}/ClientType/GetClientTypeAll`, 30000).catch(() => ({ clientTypeAllDto: [] })), sectors()]);
     const rows = parseWatch(mw.marketwatch ?? [], ct.clientTypeAllDto ?? [], sec); if (rows.length < 100) throw new Error("دیده‌بان خالی برگشت");
     await kvSet("ins", Object.fromEntries(rows.map((r) => [r.symbol, { ins: r.ins, nav: r.nav, fund: !r.stock, name: r.name }])));
-    return done({ rows, at: Date.now(), source: "tsetmc", traded: rows.some((r) => r.value > 0) });
+    return done(await complete(rows));
   } catch (e) { why = (e as Error).message; }
   const key = settings().brsKey, ins = await kvGet<Record<string, any>>("ins");
-  if (key && ins) try { const j = await brs("Tsetmc/AllSymbols.php", key), rows = parseBrs((Array.isArray(j) ? j : j.data ?? []) as J[], ins); if (rows.length > 100) return done({ rows, at: Date.now(), source: "brsapi", traded: rows.some((r) => r.value > 0) }); why = "پاسخ BrsApi خالی بود"; } catch (e) { why = (e as Error).message; }
+  if (key && ins) try { const j = await brs("Tsetmc/AllSymbols.php", key), rows = parseBrs((Array.isArray(j) ? j : j.data ?? []) as J[], ins); if (rows.length > 100) return done({ rows, at: Date.now(), source: "brsapi", traded: rows.some((r) => r.value > 0), session: null }); why = "پاسخ BrsApi خالی بود"; } catch (e) { why = (e as Error).message; }
   const msg = navigator.onLine === false ? "اینترنت گوشی وصل نیست." : `به سایت بورس (TSETMC) وصل نشدم. اگر فیلترشکن روشن است خاموشش کن؛ این سایت فقط از اینترنت ایران باز می‌شود.${why ? ` (${why})` : ""}`;
   say({ error: msg, label: "" }); throw new Offline(msg);
 }
-const done = (m: Market) => { mem = m; say({ source: m.source, at: m.at, label: "", error: null }); return m; };
+/** بعد از نیمه‌شب تا اولین معامله، تابلو ارزش و سفارش و حقیقی/حقوقی را صفر می‌دهد ⇒ آخرین جلسه مبنا می‌شود */
+async function complete(rows: Row[]): Promise<Market> {
+  const traded = rows.some((r) => r.value > 0), lv = (await kvGet<Record<string, number>>("lv")) ?? {}, base = { at: Date.now(), source: "tsetmc" as const };
+  if (traded) {
+    if (parts().min >= 755) { await kvSet("snap", { day: today(), rows }); await kvSet("lv", { ...lv, ...Object.fromEntries(rows.filter((r) => r.value > 0).map((r) => [r.ins, r.value])) }); }
+    else for (const r of rows) r.liq = lv[r.ins];
+    return { ...base, rows, traded, session: null };
+  }
+  const probe = rows.filter((r) => r.nav && classify(r.symbol, r.name) === "gold").slice(0, 4), days = await Promise.all(probe.map((r) => retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${r.ins}/1`).then((j) => Math.max(0, ...((j.closingPriceDaily ?? []) as J[]).map((x) => n(x.dEven))), () => 0)));
+  const d = Math.max(0, ...days), session = d ? iso(d) : null, snap = await kvGet<{ day: string; rows: Row[] }>("snap");
+  if (session && snap?.day === session) { const now = new Map(rows.map((r) => [r.ins, r])); return { ...base, traded, session, rows: snap.rows.map((r) => ({ ...r, nav: now.get(r.ins)?.nav ?? r.nav })) }; }
+  for (const r of rows) r.liq = lv[r.ins];
+  return { ...base, rows, traded, session };
+}
+/** جای خالی ارزش معاملات و تغییر قیمت از ردیف آخر تاریخچه؛ نمادی که در آن جلسه معامله نشده (متوقف) خالی می‌ماند */
+export async function fillSession(m: Market, rows: Row[]): Promise<void> {
+  if (m.traded || !m.session) return; const add: Record<string, number> = {};
+  for (const r of rows) { const l = H.get(r.ins)?.last; if (!l || r.value > 0 || l.day !== m.session) continue; r.value = l.value; r.liq = l.value; r.volume = l.volume; add[r.ins] = l.value; if (l.close === r.close) { r.last = l.last || r.last; r.prev = l.prev || r.prev; } }
+  if (Object.keys(add).length) await kvSet("lv", { ...(await kvGet<Record<string, number>>("lv")), ...add });
+}
+export async function fillFlow(m: Market, rows: Row[], label: string): Promise<void> {
+  if (m.traded || !m.session) return; const list = rows.filter((r) => r.nb === null && r.value > 0), day = m.session.replace(/-/g, ""); if (!list.length) return;
+  let i = 0, bad = 0; say({ label, done: 0, total: list.length });
+  await pool(list, 6, async (r) => {
+    const k = "f:" + r.ins; let c = await kvGet<{ day: string; v: J }>(k);
+    if (c?.day !== day) { c = null; if (bad < 8) try { const j = await retry(`${B}/ClientType/GetClientTypeHistory/${r.ins}/${day}`, 15000), v = Array.isArray(j.clientType) ? j.clientType[0] : j.clientType; if (v) { c = { day, v }; void kvSet(k, c); } bad = 0; } catch { bad++; } }
+    if (c && n(c.v.buy_I_Count) + n(c.v.buy_N_Count) > 0) { const v = c.v; r.rb = n(v.buy_I_Value); r.rs = n(v.sell_I_Value); r.nb = n(v.buy_I_Count); r.ns = n(v.sell_I_Count); r.lb = n(v.buy_N_Value); r.ls = n(v.sell_N_Value); }
+    say({ done: ++i });
+  });
+  say({ label: "", done: 0, total: 0 });
+}
+const iso = (d: unknown) => { const s = String(d); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; };
+const done = (m: Market) => { mem = m; say({ session: m.session, source: m.source, at: m.at, label: "", error: null }); return m; };
 /** سقف محلی ۵۰۰ درخواست در روز؛ کلید فقط به خود BrsApi فرستاده می‌شود */
 async function brs(path: string, key: string): Promise<J> {
   const d = today(), b = lsGet<{ d: string; n: number }>("brsBudget", { d, n: 0 }), used = b.d === d ? b.n : 0; if (used >= 500) throw new Error("سقف روزانه BrsApi در این گوشی پر شد"); lsSet("brsBudget", { d, n: used + 1 });
@@ -89,14 +123,16 @@ export function adjust(rows: J[]): Series {
   for (let i = R.length - 1; i > 0; i--) { const base = n(R[i].priceYesterday), k = base > 0 ? base / n(R[i - 1].pClosing) : 1; if (k < 0.995 || k > 1.5) f *= k; v[i - 1] *= f; }
   return { d: R.map((r) => { const s = String(r.dEven); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; }), v };
 }
-type Cached = { s: string; len: number; at: number; h: Series }; const H = new Map<string, Cached>();
+type Last = { day: string; value: number; volume: number; last: number; close: number; prev: number };
+type Cached = { s: string; len: number; at: number; h: Series; last: Last | null };
+const lastOf = (R: J[]): Last | null => { const x = R.reduce<J | null>((a, r) => (n(r.pClosing) > 0 && (!a || n(r.dEven) > n(a.dEven)) ? r : a), null); return x ? { day: iso(x.dEven), value: n(x.qTotCap), volume: n(x.qTotTran5J), last: n(x.pDrCotVal), close: n(x.pClosing), prev: n(x.priceYesterday) } : null; }; const H = new Map<string, Cached>();
 export async function histories(list: { symbol: string; ins: string }[], len: number, label: string): Promise<Record<string, Series>> {
   const out: Record<string, Series> = {}, S = settled(), miss: typeof list = [], old: Record<string, Series> = {};
-  await Promise.all(list.map(async (x) => { const c = H.get(x.ins) ?? (await kvGet<Cached>("h:" + x.ins)); if (c) H.set(x.ins, c); if (c && c.len >= len && c.s >= S) out[x.symbol] = c.h; else { miss.push(x); if (c) old[x.symbol] = c.h; } }));
+  await Promise.all(list.map(async (x) => { const c = H.get(x.ins) ?? (await kvGet<Cached>("h3:" + x.ins)); if (c) H.set(x.ins, c); if (c && c.len >= len && c.s >= S) out[x.symbol] = c.h; else { miss.push(x); if (c) old[x.symbol] = c.h; } }));
   if (!miss.length) return out;
   let i = 0, bad = 0; say({ label, done: 0, total: miss.length });
   await pool(miss, 6, async (x) => {
-    if (bad < 8) try { const j = await retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${len}`, 25000), h = adjust((j.closingPriceDaily ?? []) as J[]), c = { s: S, len, at: Date.now(), h }; H.set(x.ins, c); out[x.symbol] = h; void kvSet("h:" + x.ins, c); bad = 0; } catch { bad++; }
+    if (bad < 8) try { const j = await retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${len}`, 25000), R = (j.closingPriceDaily ?? []) as J[], h = adjust(R), c = { s: S, len, at: Date.now(), h, last: lastOf(R) }; H.set(x.ins, c); out[x.symbol] = h; void kvSet("h3:" + x.ins, c); bad = 0; } catch { bad++; }
     if (!out[x.symbol] && old[x.symbol]) out[x.symbol] = old[x.symbol];
     say({ done: ++i });
   });
@@ -113,7 +149,7 @@ export function parseOptions(rows: J[], mk: Map<string, Row>, rf: number): Opt[]
     const strike = n(r.strikePrice), e = String(r.endDate ?? ""), ua = norm(r.lVal18AFC_UA ?? r.lval30_UA ?? r.lVal30_UA), spot = n(r.pDrCotVal_UA) || n(r.pClosing_UA); if (!strike || e.length < 8 || !ua || !spot) return [];
     const m = mk.get(ua), blocked = !!(m && m.max && m.bid && m.bid >= m.max && !m.ask), expiry = `${e.slice(0, 4)}-${e.slice(4, 6)}-${e.slice(6, 8)}`;
     return (["call", "put"] as const).flatMap((kind) => { const x = kind === "call" ? "_C" : "_P", symbol = norm(r["lVal18AFC" + x]); if (!symbol) return []; const vol = n(r["qTotTran5J" + x]), close = n(r["pClosing" + x]);
-      return [enrich({ symbol, underlying: ua, kind, strike, expiry, days_left: n(r.remainedDay), size: n(r.contractSize) || 1000, bid: nz(r["pMeDem" + x]), ask: nz(r["pMeOf" + x]), bidVol: r["qTitMeDem" + x] ?? null, askVol: r["qTitMeOf" + x] ?? null, value: n(r["qTotCap" + x]), oi: n(r["oP" + x]), last: vol > 0 ? n(r["pDrCotVal" + x]) || close : close, spot, uaAsk: m?.ask ?? null, uaBlocked: blocked, etf: !!m?.nav }, rf)]; });
+      return [enrich({ symbol, underlying: ua, kind, strike, expiry, days_left: n(r.remainedDay), size: n(r.contractSize) || 1000, bid: nz(r["pMeDem" + x]), ask: nz(r["pMeOf" + x]), bidVol: r["qTitMeDem" + x] ?? null, askVol: r["qTitMeOf" + x] ?? null, value: n(r["qTotCap" + x]), oi: n(r["oP" + x]), last: vol > 0 ? n(r["pDrCotVal" + x]) || close : close, spot, uaAsk: m?.ask ?? null, uaBlocked: blocked, etf: !!m?.nav, ins: String(r["insCode" + x] ?? "") }, rf)]; });
   });
 }
 let om: { at: number; v: J[] } | null = null;
@@ -121,6 +157,21 @@ export async function optionRows(): Promise<J[]> {
   if (om && Date.now() - om.at < FRESH()) return om.v; say({ label: "دریافت زنجیره آپشن" });
   const r = await Promise.allSettled([1, 2].map((i) => retry(`${B}/Instrument/GetInstrumentOptionMarketWatch/${i}`, 30000))); say({ label: "" });
   const v = r.flatMap((x) => (x.status === "fulfilled" ? (x.value.instrumentOptMarketWatch as J[]) ?? [] : [])); if (!v.length) throw new Offline("زنجیره آپشن از TSETMC نرسید؛ چند لحظه دیگر دوباره امتحان کن."); om = { at: Date.now(), v }; return v;
+}
+/** زنجیره کامل: در جلسه، سفارش‌های زنده؛ بیرون از جلسه، عکس پایان جلسه یا آخرین معامله قراردادهای فعال (غیرقابل اجرا) */
+export async function chain(m: Market, rf: number): Promise<Opt[]> {
+  const raw = await optionRows(), mk = new Map(m.rows.map((r) => [r.symbol, r])), all = parseOptions(raw, mk, rf);
+  if (m.traded) { if (parts().min >= 755) void kvSet("osnap", { day: today(), v: raw }); return all; }
+  const shut = (o: Opt[]) => o.map((x) => ({ ...x, uaBlocked: true })), s = await kvGet<{ day: string; v: J[] }>("osnap"); if (m.session && s?.day === m.session) return shut(parseOptions(s.v, mk, rf));
+  if (all.some((o) => o.value > 0 && o.ask)) return shut(all);
+  const pick = all.filter((o) => o.ins && o.oi > 0 && o.days_left > 0 && Math.abs(Math.log(o.strike / o.spot)) < 0.45).sort((a, b) => b.oi - a.oi).slice(0, 220), out: Opt[] = []; let i = 0, bad = 0; say({ label: "آخرین معامله آپشن‌ها", done: 0, total: pick.length });
+  await pool(pick, 6, async (o) => {
+    const k = "o:" + o.ins; let l = await kvGet<Last>(k);
+    if (l?.day !== m.session) { l = null; if (bad < 8) try { l = lastOf(((await retry(`${B}/ClosingPrice/GetClosingPriceDailyList/${o.ins}/1`, 15000)).closingPriceDaily ?? []) as J[]); if (l) void kvSet(k, l); bad = 0; } catch { bad++; } }
+    if (l && l.day === m.session && l.value > 0 && l.last > 0) out.push(enrich({ ...o, spot: mk.get(o.underlying)?.last ?? o.spot, bid: l.last, ask: l.last, bidVol: null, askVol: null, last: l.last, value: l.value, uaAsk: null, uaBlocked: true }, rf));
+    say({ done: ++i });
+  });
+  say({ label: "", done: 0, total: 0 }); return out;
 }
 /** حقیقی/حقوقی ۶۰ روز گذشته (برای روز اول که هنوز چیزی در گوشی ذخیره نشده) */
 export async function clientHistory(ins: string): Promise<{ day: string; power: number | null; value: number; real_net: number }[]> {

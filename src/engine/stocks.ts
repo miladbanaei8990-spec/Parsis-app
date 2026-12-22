@@ -1,7 +1,7 @@
 // میز سهام (برگردان stock_desk.py): چهار نگاه مستقل با دلیل عددی؛ بدون امتیاز مخفی
 import { Num, Series, logRet, mean, median, ok, pos, rankPct } from "./math";
 import { FEES, band, realizedVols, sizeWithQueue, tomorrow } from "./rules";
-import { tape } from "./funds";
+import { liqOf, tape } from "./funds";
 import type { Block, Row, Tape } from "./types";
 export const UNIVERSE = 90, MIN_VALUE = 3e10; const STOP = 1.5, RR = 2, HOLD = 15;
 const avg = (v: number[], n: number) => mean(v.slice(-n))!;
@@ -18,7 +18,7 @@ export type StockRow = { symbol: string; name: string; sector: string; last: num
   plan: { entry: number; stop: number; target: number; hold_days: number; exit: number; loss: number; qty: number; value: number }; t: NonNullable<ReturnType<typeof tech>>; tape: Tape; tomorrow: { up_room: number; down_room: number }; pe: Num; sector_pe: Num };
 const sg = (x: number) => `${x > 0 ? "+" : ""}${(x * 100).toFixed(0)}%`;
 
-export const pickUniverse = (rows: Row[]) => rows.filter((r) => r.stock && r.value >= MIN_VALUE && (r.mcap ?? 0) > 0).sort((a, b) => b.value - a.value).slice(0, UNIVERSE);
+export const pickUniverse = (rows: Row[]) => rows.filter((r) => r.stock && liqOf(r) >= MIN_VALUE && (r.mcap ?? 0) > 0).sort((a, b) => liqOf(b) - liqOf(a)).slice(0, UNIVERSE);
 export function screen(rows: Row[], hist: Record<string, Series>, ew: Series, equity = 1e10, risk = 0.01) {
   const uni = pickUniverse(rows), idx = new Map(ew.d.map((d, i) => [d, ew.v[i]])), med: Record<string, Num> = {};
   for (const s of new Set(uni.map((r) => r.sector))) { const p = uni.filter((r) => r.sector === s && pos(r.pe) && r.pe < 200).map((r) => r.pe); med[s] = p.length >= 3 ? median(p) : null; }
@@ -43,7 +43,7 @@ function judge(r: Row, t: NonNullable<ReturnType<typeof tech>>, rank: number, sp
   const vals = B.map((b) => b.v).filter(ok), score = vals.reduce((a, b) => a + b, 0), neg = vals.filter((v) => v < 0).length, b = band("stock", r.max, r.min);
   const queue = pos(r.max) && pos(tp.bid) && tp.bid >= r.max && !tp.ask ? "صف خرید" : pos(tp.ask) && !tp.bid && pos(r.min) && tp.ask <= r.min ? "صف فروش" : null, far = (t.stretch ?? 0) > 2;
   const state = B[0].v === 1 && score >= 2 && !neg && !far && !queue ? "قابل خرید" : B[0].v === -1 || neg >= 2 ? "پرهیز" : score >= 1 ? "زیر نظر" : "خنثی";
-  const entry = tp.ask ?? r.last, sh = (t.vol ?? 0.5) * Math.sqrt(HOLD / 245), stop = entry * Math.exp((-STOP * sh) / Math.SQRT2), sz = sizeWithQueue(equity, risk, entry, stop, b, 2, FEES.stock), qty = Math.min(sz.qty, Math.floor((0.05 * r.value) / entry), Math.floor((0.2 * equity) / entry));
+  const entry = tp.ask ?? r.last, sh = (t.vol ?? 0.5) * Math.sqrt(HOLD / 245), stop = entry * Math.exp((-STOP * sh) / Math.SQRT2), sz = sizeWithQueue(equity, risk, entry, stop, b, 2, FEES.stock), qty = Math.min(sz.qty, Math.floor((0.05 * liqOf(r)) / entry), Math.floor((0.2 * equity) / entry));
   return { symbol: r.symbol, name: r.name, sector: r.sector, last: r.last, close: r.close, prev_close: r.prev, value: r.value, state, score, rs_rank: rank, blocks: B, band: b, queue, pe: r.pe, sector_pe: spe, t, tape: tp, tomorrow: tomorrow(r.close, r.last, b),
     blocker: queue === "صف خرید" ? "در صف خرید؛ الان خریدنی نیست" : far ? "بیش از حد از میانگین ۲۰ روزه فاصله گرفته؛ منتظر اصلاح" : null, plan: { entry, stop, target: entry + RR * (entry - stop), hold_days: HOLD, exit: sz.exit, loss: sz.loss, qty, value: qty * entry } };
 }

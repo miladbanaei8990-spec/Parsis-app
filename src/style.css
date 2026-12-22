@@ -28,3 +28,6 @@ select,.fld input:not([type=range]) { min-height:44px; background:var(--bg); bor
 .skel { height:84px; border-radius:14px; margin-bottom:10px; background:var(--card); animation:p 1.4s ease-in-out infinite; } @keyframes p { 50% { opacity:.45; } }
 @media (prefers-reduced-motion:reduce) { * { animation:none !important; transition:none !important; } }
 textarea { width:100%; margin-top:10px; padding:10px; border-radius:12px; border:1px solid var(--line); background:var(--bg); color:var(--muted); font:12px/1.6 monospace; }
+.lead { font-size:17px; font-weight:700; line-height:1.7; } .mix { display:flex; align-items:center; gap:10px; margin-top:8px; font-size:12.5px; color:var(--muted); } .mix > span { width:34px; flex:none; } .mix > div { flex:1; display:flex; gap:2px; height:28px; border-radius:8px; overflow:hidden; } .mix i { display:grid; place-items:center; font-style:normal; font-weight:700; color:#0A1226; font-size:12.5px; min-width:0; }
+.leg { display:flex; gap:14px; font-size:12.5px; color:var(--muted); margin-top:8px; } .leg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-left:5px; } .act .sub { margin-top:4px; }
+@media (max-width:400px) { .seg button { font-size:12px; padding:0 2px; } }

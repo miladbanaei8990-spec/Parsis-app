@@ -1,10 +1,12 @@
 // هماهنگ‌کننده: داده زنده ⇒ موتورها ⇒ صفحه‌ها. نتیجه‌ها تا تازه شدن بازار نگه داشته می‌شوند.
 import { BT, Gold, Funds, TapeDay, allFunds, classify, deviations, goldTable, liqOf, simulate, switches, tape } from "../engine/funds";
 import { Num, Series, panel, pos, mean, std } from "../engine/math";
+import { Assets, Held, assets, decide, moves, test as allocTest, trusted } from "../engine/allocate";
 import { carry, putsFor } from "../engine/options";
 import { Args, Port, build } from "../engine/portfolio";
 import { FEES, LEVERAGED } from "../engine/rules";
 import { Stocks, pickUniverse, screen } from "../engine/stocks";
+import { overlay, scan } from "../engine/strategies";
 import type { Opt, Position } from "../engine/types";
 import { kvGet, kvSet, lsGet, lsSet, settings } from "./db";
 import * as M from "./market";
@@ -47,6 +49,30 @@ export async function insurable() { const o = await options(), v: Record<string,
 export const insure = async (s: string) => putsFor(await options(), s).slice(0, 25);
 export async function portfolio(a: Args): Promise<Port> {
   const [st, gd, fn, ix, op] = [await stocks(), await gold(), await funds(), await M.index("total"), a.insurance === "put" || a.insurance === "collar" ? await options().catch(() => null) : null], all = { ...fn.hist, ...st.hist }, keep: Record<string, Series> = {}; for (const [k, h] of Object.entries(all)) if (h.v.length > 60) keep[k] = h; return build(a, st, gd, fn, op, keep, ix, RF);
+}
+
+// ---------- تخصیص پویا ----------
+const LONG_G = ["طلا", "عیار", "زر", "کهربا", "گوهر", "مثقال"], LONG_F = ["اعتماد", "کمند", "پارند", "آکورد", "امین یکم", "فیروزا", "افران", "سپر"];
+const longAssets = () => once("assets", async (m): Promise<Assets> => {
+  const choose = (cls: string, names: string[], n: number) => { const r = m.rows.filter((x) => x.nav && classify(x.symbol, x.name) === cls), a = r.filter((x) => names.includes(x.symbol)); return [...a, ...r.filter((x) => !a.includes(x)).sort((x, y) => liqOf(y) - liqOf(x)).slice(0, Math.max(0, n - a.length))]; }, G = choose("gold", LONG_G, 6), F = choose("fixed", LONG_F, 6);
+  const h = await M.histories([...G, ...F], 2600, "تاریخچه بلندمدت طلا و درآمد ثابت"), [t, e] = [await M.index("total"), await M.index("ew")], S = (L: typeof G) => L.map((x) => h[x.symbol]).filter((x) => x && x.v.length > 60);
+  return assets(S(G), [t, e], S(F));
+});
+export async function decision() { const p = settings().profile, a = await longAssets(); return once("dec" + p, async () => trusted(decide(a, p), await decisionTest())); }
+export async function decisionTest() { const p = settings().profile, a = await longAssets(); return once("dect" + p, async () => { await new Promise((r) => setTimeout(r, 30)); return allocTest(a, p); }); }
+/** دارایی‌های ثبت‌شده در سه طبقه؛ آپشن‌ها بیرون می‌مانند */
+export async function rebalance() {
+  const [d, g, s, f, h] = [await decision(), await gold(), await stocks(), await funds(), await holdings()], cls = new Map(f.rows.map((r) => [r.symbol, r.cls])), held: Held[] = h.rows.filter((r) => r.kind !== "option" && r.current).map((r) => ({ symbol: r.symbol, units: r.qty, price: r.current!, value: r.value!, cls: r.kind === "gold" || ["gold", "silver"].includes(cls.get(r.symbol) ?? "") ? "gold" : cls.get(r.symbol) === "fixed" ? "fix" : "eq" }));
+  const own = held.length > 0 || h.cash > 0; return { d, own, options: h.rows.some((r) => r.kind === "option"), move: moves(d.target, held, own ? h.cash : settings().equity, g, s, f) };
+}
+// ---------- استراتژی‌های چندپایه ----------
+const uaHist = () => once("uah", async (m) => { const o = await options(), u = new Set(o.filter((x) => x.value > 0).map((x) => x.underlying)), R = m.rows.filter((r) => u.has(r.symbol)); return M.histories(R, 700, "تاریخچه دارایی‌های پایه آپشن"); });
+export const strategies = () => once("strat", async () => scan(await options(), await uaHist(), await rf()));
+export async function overlays() {
+  const H = (await holdings()).rows.filter((r) => ["stock", "gold", "fund"].includes(r.kind) && r.side > 0), o = H.length ? await options() : [], u = new Set(o.map((x) => x.underlying)), can = H.filter((r) => u.has(r.symbol)); if (!can.length) return { rows: [], held: H.length, without: H.map((r) => r.symbol) };
+  const h = await uaHist(), a = await longAssets(), r = await rf(), qty = new Map<string, number>(); for (const x of can) qty.set(x.symbol, (qty.get(x.symbol) ?? 0) + x.qty); void a;
+  const rows = [...qty].flatMap(([symbol, q]) => { const s = h[symbol]; if (!s || s.v.length < 130) return []; const v = s.v, n = v.length, sd = std(v.slice(-61).map((x, i, A) => (i ? Math.log(x / A[i - 1]) : null))) || 0.02, L = [21, 63, 126].filter((l) => n > l), t = mean(L.map((l) => Math.max(-2, Math.min(2, (Math.log(v[n - 1] / v[n - 1 - l]) - (Math.log(1 + r) * l) / 245) / (sd * Math.sqrt(l)))) / 2))!; return [{ symbol, qty: q, trend: t, list: overlay(symbol, q, o, s, r, t) }]; });
+  return { rows, held: H.length, without: H.filter((x) => !u.has(x.symbol)).map((x) => x.symbol) };
 }
 
 // ---------- دارایی من ----------

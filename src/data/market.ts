@@ -150,8 +150,8 @@ export async function histories(list: { symbol: string; ins: string }[], len: nu
   say({ label: "", done: 0, total: 0 }); return out;
 }
 export async function index(which: "total" | "ew"): Promise<Series> {
-  const k = "ix:" + which, S = settled(), c = await kvGet<{ s: string; h: Series }>(k); if (c && c.s >= S) return c.h;
-  try { const j = await retry(`${B}/Index/GetIndexB2History/${which === "ew" ? EW : TOTAL}`, 40000), R = (j.indexB2 as J[]).slice().sort((a, b) => n(a.dEven) - n(b.dEven)).slice(-900), h = { d: R.map((r) => { const s = String(r.dEven); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; }), v: R.map((r) => n(r.xNivInuClMresIbs)) }; await kvSet(k, { s: S, h }); return h; } catch (e) { if (c) return c.h; throw e; }
+  const k = "ix2:" + which, S = settled(), c = await kvGet<{ s: string; h: Series }>(k); if (c && c.s >= S) return c.h;
+  try { const j = await retry(`${B}/Index/GetIndexB2History/${which === "ew" ? EW : TOTAL}`, 40000), R = (j.indexB2 as J[]).slice().sort((a, b) => n(a.dEven) - n(b.dEven)).slice(-2600), h = { d: R.map((r) => { const s = String(r.dEven); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; }), v: R.map((r) => n(r.xNivInuClMresIbs)) }; await kvSet(k, { s: S, h }); return h; } catch (e) { if (c) return c.h; throw e; }
 }
 
 // ---------- آپشن ----------

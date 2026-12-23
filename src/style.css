@@ -83,3 +83,5 @@ body::before { content:""; position:fixed; inset:-20% -30%; z-index:-1; pointer-
 .zc svg { width:100%; height:auto; } .ztest { border-top:1px solid #ffffff14; padding:12px 0 4px; } .ztest:first-of-type { border-top:0; }
 
 progress { width:100%; height:8px; accent-color:var(--gold); margin:6px 0 10px; } .stack { display:grid; gap:10px; margin-top:14px; }
+
+.mleg { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12.5px; margin-top:6px; } .mleg span { display:inline-flex; align-items:center; gap:6px; } .mleg i { width:14px; height:3px; border-radius:2px; }

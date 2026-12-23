@@ -2,7 +2,7 @@
 import type { Bars } from "./zones";
 export type MTrade = { s: string; d: string; end: string; e: number; stop: number; r: number; open?: boolean };
 export type Line = { key: string; fin: number; ret: number; dd: number; n: number; busy: number; stop: number; size: number; skip: number; deals: Deal[]; v: number[] };
-export const MV = 5;
+export const MV = 6;
 export type Deal = { s: string; d: string; end: string; e: number; x: number; stop: number; in: number; gain: number; open?: boolean };
 export type Money = { ver: number; from: string; to: string; cap: number; rf: number; days: string[]; risks: { risk: number; mine: Line; late: Line; noTop: number }[]; bench: Line[]; held: number };
 /** بیشترین سهم یک معامله از سرمایه؛ وام و اهرم در کار نیست */

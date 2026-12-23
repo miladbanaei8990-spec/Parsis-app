@@ -5,6 +5,10 @@ export const FEES: Record<"stock" | "etf", Fees> = {
   stock: { buy: 0.003712, sell: 0.0088, oBuy: 0.001, oSell: 0.001, ex: 0.0005, tax: 0.005 },
   etf: { buy: 0.00116, sell: 0.0011875, oBuy: 0.001, oSell: 0.001, ex: 0.0005, tax: 0 },
 };
+/** کارمزد صندوق‌ها. منابع هم‌نظر نیستند (نرخ آبان ۱۴۰۴ دو برابر نرخ قبلی است) ⇒ پیش‌فرض نرخ بالاتر؛ کاربر از روی صورت‌حساب کارگزار عوضش می‌کند */
+export type Tier = "high" | "low";
+const FUND: Record<Tier, Record<"fixed" | "eq" | "mixed" | "cmd", { buy: number; sell: number }>> = { high: { fixed: { buy: 0.000375, sell: 0.000375 }, eq: { buy: 0.002245, sell: 0.0023 }, mixed: { buy: 0.001175, sell: 0.0012625 }, cmd: { buy: 0.0012, sell: 0.0012 } }, low: { fixed: { buy: 0.0001875, sell: 0.0001875 }, eq: { buy: 0.00116, sell: 0.0011875 }, mixed: { buy: 0.0006075, sell: 0.00066125 }, cmd: { buy: 0.0012, sell: 0.0012 } } };
+export const fundFee = (cls: string, t: Tier = "high") => FUND[t][cls === "fixed" ? "fixed" : cls === "mixed" ? "mixed" : ["gold", "silver", "commodity"].includes(cls) ? "cmd" : "eq"];
 export const GOLD = new Set(["عیار", "طلا", "کهربا", "زر", "گوهر", "مثقال", "جواهر", "آلتون", "نفیس", "ناب", "زریران", "مهرگلد", "زمرد", "زروان", "گلدا", "ریتون", "درخشان", "رزگلد", "درنا", "رز ترنج", "گنج", "میراث", "همیان", "قلک گلد", "جام طلا", "زرفام", "آتش", "نگین فارس", "زرگر", "امرالد", "قیراط", "لیان", "تابش", "دفینه", "گلدیس", "هیرا"]);
 export const LEVERAGED = new Set(["اهرم", "توان", "کاریس"]);
 export const annual = (r: number, days: number): Num => (r > -1 && days > 0 ? (1 + r) ** (365 / days) - 1 : null);

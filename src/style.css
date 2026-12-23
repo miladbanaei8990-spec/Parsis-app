@@ -31,3 +31,6 @@ textarea { width:100%; margin-top:10px; padding:10px; border-radius:12px; border
 .lead { font-size:17px; font-weight:700; line-height:1.7; } .mix { display:flex; align-items:center; gap:10px; margin-top:8px; font-size:12.5px; color:var(--muted); } .mix > span { width:34px; flex:none; } .mix > div { flex:1; display:flex; gap:2px; height:28px; border-radius:8px; overflow:hidden; } .mix i { display:grid; place-items:center; font-style:normal; font-weight:700; color:#0A1226; font-size:12.5px; min-width:0; }
 .leg { display:flex; gap:14px; font-size:12.5px; color:var(--muted); margin-top:8px; } .leg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-left:5px; } .act .sub { margin-top:4px; }
 @media (max-width:400px) { .seg button { font-size:12px; padding:0 2px; } }
+
+.act.plan { display:grid; gap:2px; width:100%; text-align:right; } .act.buy { border-color:var(--up); } .act.plan small { color:var(--muted); font-size:12.5px; } .rng2 { font-size:14px; } .lnk { color:var(--gold); text-decoration:underline; min-height:44px; font-size:12.5px; } .ol { padding-right:20px; font-size:13.5px; } .ol li { margin:4px 0; } a.btn { text-decoration:none; } .btn.wide { margin-top:10px; }
+.nw { white-space:nowrap; }

@@ -9,7 +9,12 @@ import type { XOut } from "../engine/xs";
 import { peek, solve } from "./compute";
 import { carry, putsFor } from "../engine/options";
 import { Args, Port, build } from "../engine/portfolio";
-import { FEES, LEVERAGED } from "../engine/rules";
+import { FEES, LEVERAGED, fundFee } from "../engine/rules";
+import { Ev, check, fresh, tehran } from "../engine/alerts";
+import { HopOut, hopMoves } from "../engine/hop";
+import { Done, Item as PItem, Plan, Rec, fundTurns, makePlan, outcome, planDay, regime, toSync } from "../engine/plan";
+import { TRUST } from "../engine/allocate";
+import { cloud, sync } from "./cloud";
 import { Stocks, pickUniverse, screen } from "../engine/stocks";
 import { overlay, scan } from "../engine/strategies";
 import type { Opt, Position } from "../engine/types";
@@ -72,10 +77,16 @@ export async function decision() { const L = await league(); return { ...trusted
 const xsRun = async (k: string, rows: { symbol: string; ins: string }[], h: Record<string, Series>, stock: boolean, Ks: number[], cost: number, hk: HKey) => { const R = rows.filter((r) => h[r.symbol]?.v.length > 200), last = R.map((r) => h[r.symbol].d[h[r.symbol].d.length - 1]).sort().pop() ?? ""; return solve<XOut>("xs", `${k}-${hk}`, `${last}|${R.length}`, () => [Object.fromEntries(R.map((r) => [r.symbol, h[r.symbol]])), Object.fromEntries(R.map((r) => [r.symbol, M.values(r.ins)])), stock, Ks, cost, hk]); };
 export async function goldLeague(h: HKey = settings().horizon) { const m = await M.market(), g = await gold(), ok = new Set(g.rows.filter((r) => r.liquid).map((r) => r.symbol)), R = goldRows(m).filter((r) => ok.has(r.symbol)); return xsRun("gold", R, await M.histories(R, 1500, "تاریخچه بلندمدت صندوق‌های طلا"), false, [3, 6], 0.002, h); }
 export async function stockLeague(h: HKey = settings().horizon) { const m = await M.market(); await stocks(); const R = pickUniverse(m.rows).slice(0, 80); return xsRun("stock", R, await M.histories(R, 1200, "تاریخچه پنج‌ساله سهم‌ها"), true, [8, 15], 0.0075, h); }
+/** صندوق‌های سهامی، بخشی و شاخصی: کدام بخش بازار؟ */
+const turnCost = () => { const f = fundFee("equity", settings().fee); return f.buy + f.sell + 0.003; };
+export async function fundLeague(h: HKey = settings().horizon) { const m = await M.market(), f = await funds(), ok = new Set(f.rows.filter((r) => ["equity", "sector", "index"].includes(r.cls) && r.liq >= 1e10).slice(0, 45).map((r) => r.symbol)), R = m.rows.filter((r) => ok.has(r.symbol)); return xsRun("fund" + settings().fee, R, await M.histories(R, 1200, "تاریخچه صندوق‌های سهامی و بخشی"), false, [3, 6], turnCost() / 2, h); }
+const fixedHist = () => once("fixedh", async (m) => { const f = await funds(), ok = new Set(f.rows.filter((r) => r.cls === "fixed" && r.liq >= 1e10).slice(0, 40).map((r) => r.symbol)); return M.histories(m.rows.filter((r) => ok.has(r.symbol)), 700, "تاریخچه صندوق‌های درآمد ثابت"); });
+export async function hop(): Promise<HopOut> { const h = await fixedHist(), k = Object.keys(h), last = k.map((s) => h[s].d[h[s].d.length - 1]).sort().pop() ?? "", t = settings().fee; return solve<HopOut>("hop", "hop" + t, `${last}|${k.length}`, () => [h, t]); }
 export type HRow = { h: HKey; name: string; status: LeagueOut["status"]; excess: number; p: number; last: Period | undefined; error?: string };
+export type Pool = "gold" | "stock" | "fund"; export const poolLeague = (k: Pool, h?: HKey) => (k === "gold" ? goldLeague(h) : k === "stock" ? stockLeague(h) : fundLeague(h));
 /** همه افق‌ها کنار هم. p در تعداد افق‌ها ضرب شده، چون انتخاب بهترین از بین پنج افق هم خودش شانس می‌سازد */
-export async function horizons(kind: "league" | "gold" | "stock"): Promise<HRow[]> {
-  const out: HRow[] = []; for (const h of HKEYS) try { const L = kind === "league" ? await league(settings().profile, h) : kind === "gold" ? await goldLeague(h) : await stockLeague(h), m = L.metas[0]; out.push({ h, name: HORIZON[h].name, status: L.status, excess: m.excess, p: Math.min(1, m.p * HKEYS.length), last: L.periods.find((x) => x.days >= HORIZON[h].days) }); } catch (e) { out.push({ h, name: HORIZON[h].name, status: "unproven", excess: 0, p: 1, last: undefined, error: (e as Error).message }); }
+export async function horizons(kind: "league" | Pool): Promise<HRow[]> {
+  const out: HRow[] = []; for (const h of HKEYS) try { const L = kind === "league" ? await league(settings().profile, h) : await poolLeague(kind, h), m = L.metas[0]; out.push({ h, name: HORIZON[h].name, status: L.status, excess: m.excess, p: Math.min(1, m.p * HKEYS.length), last: L.periods.find((x) => x.days >= HORIZON[h].days) }); } catch (e) { out.push({ h, name: HORIZON[h].name, status: "unproven", excess: 0, p: 1, last: undefined, error: (e as Error).message }); }
   return out;
 }
 /** بازده n روز معاملاتی اخیر تا قیمت الان */
@@ -88,7 +99,7 @@ const trust = (x: XOut | null) => (x && (x.status === "confirmed" || x.status ==
 /** دارایی‌های ثبت‌شده در سه طبقه؛ آپشن‌ها بیرون می‌مانند */
 export async function rebalance() {
   const [d, g, s, f, h] = [await decision(), await gold(), await stocks(), await funds(), await holdings()], cls = new Map(f.rows.map((r) => [r.symbol, r.cls])), held: Held[] = h.rows.filter((r) => r.kind !== "option" && r.current).map((r) => ({ symbol: r.symbol, units: r.qty, price: r.current!, value: r.value!, cls: r.kind === "gold" || ["gold", "silver"].includes(cls.get(r.symbol) ?? "") ? "gold" : cls.get(r.symbol) === "fixed" ? "fix" : "eq" }));
-  const own = held.length > 0 || h.cash > 0; return { d, own, options: h.rows.some((r) => r.kind === "option"), move: moves(d.target, held, own ? h.cash : settings().equity, g, s, f, undefined, { gold: trust(await goldLeague().catch(() => null)), eq: trust(await peek<XOut>("stock-" + settings().horizon)) }) };
+  const own = held.length > 0 || h.cash > 0; return { d, own, options: h.rows.some((r) => r.kind === "option"), move: moves(d.target, held, own ? h.cash : settings().equity, g, s, f, undefined, { gold: trust(await goldLeague().catch(() => null)), eq: trust(await peek<XOut>("stock-" + settings().horizon)), fund: [...(trust(await fundLeague().catch(() => null)) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0] }) };
 }
 // ---------- استراتژی‌های چندپایه ----------
 const uaHist = () => once("uah", async (m) => { const o = await options(), u = new Set(o.filter((x) => x.value > 0).map((x) => x.underlying)), R = m.rows.filter((r) => u.has(r.symbol)); return M.histories(R, 700, "تاریخچه دارایی‌های پایه آپشن"); });
@@ -150,3 +161,39 @@ export async function scorecard(g: Gold, s: Stocks) {
 }
 export async function todayView() { const [g, s] = [await gold(), await stocks()], [h, bt, sc] = [await holdings(), await goldBacktest(1), await scorecard(g, s)]; return { actions: actions(g, s, h, bt), holdings: h, market: s.market, pending: s.pending, scorecard: sc }; }
 export const isLev = (s: string) => LEVERAGED.has(s);
+
+// ---------- برنامه روز ----------
+type Saved = { stamp: string; plan: Plan };
+const planStamp = () => { const { day, min } = tehran(), z = settings(), P = positions().filter((p) => p.status === "open"); return JSON.stringify([planDay(day, min), P.map((p) => [p.id, p.qty, p.stop, p.target]), cash(), z.equity, z.risk, z.profile, z.horizon, z.fee]); };
+let building: Promise<Plan> | null = null;
+/** برنامه هر روز یک بار ساخته می‌شود و تا آخر آن روز ثابت می‌ماند، مگر دارایی یا تنظیمات عوض شود یا خودت تازه‌اش کنی */
+export async function plan(force = false): Promise<Plan> {
+  const c = await kvGet<Saved>("plan:cur"); if (!force && c?.stamp === planStamp()) { void sync(toSync(c.plan)).catch(() => undefined); return c.plan; }
+  return (building ??= makeToday().finally(() => { building = null; }));
+}
+async function makeToday(): Promise<Plan> {
+  const notes: string[] = [], safe = async <T,>(f: () => Promise<T>, name: string): Promise<T | null> => { try { return await f(); } catch { notes.push(`${name} این بار حساب نشد.`); return null; } };
+  const [m, g, s, f, h, z] = [await M.market(), await gold(), await stocks(), await funds(), await holdings(), settings()], mv = await rebalance(), rows = new Map(m.rows.map((r) => [r.symbol, r])), fc = new Map(f.rows.map((r) => [r.symbol, r.cls]));
+  const bt = await safe(() => goldBacktest(1), "آزمون چرخش طلا"), H = await safe(hop, "چرخش درآمد ثابت"), fl = await safe(() => fundLeague(), "لیگ صندوق‌های سهامی"), st = await safe(strategies, "استراتژی آپشن"), ot = await peek<OptBt>("opt15"), fh = H ? await fixedHist() : {};
+  const pos_ = h.rows.filter((r) => r.kind !== "option"), mine = [...new Set(pos_.map((r) => r.symbol))], cls = (x: string): PItem["kind"] => (rows.get(x)?.stock ? "stock" : g.rows.some((r) => r.symbol === x) || fc.get(x) === "silver" ? "gold" : fc.get(x) === "fixed" ? "fixed" : "fund"), hist = { ...f.hist, ...s.hist }, extra = mine.filter((x) => !hist[x] && rows.has(x)); if (extra.length) Object.assign(hist, await M.histories(extra.map((x) => rows.get(x)!), 300, "تاریخچه دارایی‌ها").catch(() => ({})));
+  const eqf = pos_.filter((r) => r.current && ["equity", "sector", "index"].includes(fc.get(r.symbol) ?? "")).map((r) => ({ symbol: r.symbol, units: r.qty, price: r.current! })), day = tehran(), above = s.market?.above_ma50 ?? null, reg = regime(mv.d.eq, above);
+  const p = makePlan({ day: planDay(day.day, day.min), at: Date.now(), regime: reg, equity: mv.own ? h.total : z.equity, risk: z.risk, cash: h.cash, total: h.total, own: mv.own, move: mv.move, moveEv: mv.d.league.status, hist, cls, ins: (x) => rows.get(x)?.ins, positions: pos_.map((r) => ({ id: r.id, symbol: r.symbol, kind: r.kind, side: r.side, qty: r.qty, price: r.price, current: r.current, stop: r.stop, target: r.target })), gold: mine.some((x) => cls(x) === "gold") ? switches(g.rows, g.phi, mine.filter((x) => cls(x) === "gold")) : [], goldEv: bt?.ready ? bt.status : "none", hop: H, hopMoves: H ? hopMoves(fh, mine.filter((x) => cls(x) === "fixed"), z.fee) : [], turns: fl ? fundTurns(eqf, fl.picks, (x) => rows.get(x)?.last ?? null, fl.metas[0].excess, TRUST[fl.status], HORIZON[z.horizon].days, turnCost(), fl.status) : [], strats: st?.rows ?? [], stratEv: ot?.status ?? "none", real: st?.real ?? {}, price: (x) => rows.get(x)?.last ?? null, notes });
+  await kvSet("plan:cur", { stamp: planStamp(), plan: p } satisfies Saved);
+  // ثبت برای کارنامه: فقط خریدهایی که حد ضرر و هدف دارند، هر نماد یک بار در روز، بدون پاک شدن
+  const R = (await kvGet<Rec[]>("plans")) ?? [], seen = new Set(R.map((x) => x.day + x.s)); for (const i of p.items) if (i.act === "buy" && i.stop && i.target && !seen.has(p.day + i.symbol)) R.push({ day: p.day, s: i.symbol, stop: i.stop / i.ref - 1, target: i.target / i.ref - 1, hold: i.hold, ev: i.ev }); await kvSet("plans", R.slice(-600));
+  void sync(toSync(p)).catch(() => undefined); return p;
+}
+export async function planRecord(): Promise<Done[]> { const R = (await kvGet<Rec[]>("plans")) ?? []; if (!R.length) return []; const h = { ...(await funds()).hist, ...(await stocks()).hist }, today = M.today(); return R.filter((r) => r.day < today).map((r) => outcome(r, h[r.s])).filter((x): x is Done => !!x).reverse(); }
+
+// ---------- پایش زنده داخل اپ ----------
+export const watch = { at: 0, count: 0, error: false };
+export async function watchTick(): Promise<Ev[]> {
+  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (!c || [4, 5].includes(t.dow)) return []; const L = c.plan.levels.filter((l) => t.min >= l.from && t.min <= l.till && (c.plan.day === t.day || l.id.startsWith("pos:"))); watch.count = L.length; if (!L.length) return [];
+  let q: Map<string, number>; try { q = await M.quotes(L.map((l) => ({ s: l.s, ins: l.ins }))); watch.at = Date.now(); watch.error = false; } catch { watch.error = true; return []; }
+  const S = lsGet<{ d: string; k: string[] }>("sent", { d: "", k: [] }), sent = new Set(S.d === t.day ? S.k : []), out = L.flatMap((l) => fresh(check(l, q.get(l.s) ?? 0, t.min), sent)); if (out.length) { lsSet("sent", { d: t.day, k: [...sent] });
+    // اگر پایش ابری وصل است اعلان گوشی را همان می‌فرستد؛ اینجا فقط داخل اپ نشان می‌دهیم تا دوبار نیاید
+    if (!cloud().token && "Notification" in window && Notification.permission === "granted") { const r = await navigator.serviceWorker?.ready; for (const e of out) await r?.showNotification(e.title, { body: e.body, tag: e.key, icon: "icon-192.png", dir: "rtl", lang: "fa" }).catch(() => undefined); } navigator.vibrate?.(out.some((e) => e.urgent) ? [300, 100, 300] : 120); }
+  return out;
+}
+/** حد ضرر و هدف پیشنهادی روی دارایی‌ها ثبت می‌شود، بدون ساختن دوباره کل برنامه */
+export async function acceptGuards(): Promise<void> { const c = await kvGet<Saved>("plan:cur"); if (!c) return; for (const g of c.plan.guards) editPosition(g.id, { stop: g.stop, target: g.target }); await kvSet("plan:cur", { stamp: planStamp(), plan: { ...c.plan, guards: c.plan.guards.map((g) => ({ ...g, old: g.stop, note: "ثبت شد" })) } }); }

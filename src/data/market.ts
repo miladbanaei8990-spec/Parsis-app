@@ -115,6 +115,13 @@ export async function fillFlow(m: Market, rows: Row[], label: string): Promise<v
 }
 const iso = (d: unknown) => { const s = String(d); return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`; };
 const done = (m: Market) => { mem = m; say({ session: m.session, source: m.source, at: m.at, label: "", error: null }); return m; };
+/** قیمت لحظه‌ای چند نماد با درخواست سبک؛ اگر این نشانی جواب نداد، از تابلوی کامل (هر ۴۵ ثانیه) */
+let light = true;
+export async function quotes(L: { s: string; ins?: string }[]): Promise<Map<string, number>> {
+  const o = new Map<string, number>(), U = [...new Map(L.map((x) => [x.s, x])).values()].slice(0, 40); let bad = 0;
+  if (light) await pool(U.filter((x) => x.ins), 5, async (x) => { if (bad < 3) try { const p = n((await getJson(`${B}/ClosingPrice/GetClosingPriceInfo/${x.ins}`, 8000)).closingPriceInfo?.pDrCotVal); if (p > 0) o.set(x.s, p); else bad++; } catch { bad++; } });
+  if (!o.size) { light = false; const m = await market(), q = new Map(m.rows.map((r) => [r.symbol, r.last])); for (const x of U) if (q.get(x.s)) o.set(x.s, q.get(x.s)!); } return o;
+}
 /** سقف محلی ۵۰۰ درخواست در روز؛ کلید فقط به خود BrsApi فرستاده می‌شود */
 async function brs(path: string, key: string): Promise<J> {
   const d = today(), b = lsGet<{ d: string; n: number }>("brsBudget", { d, n: 0 }), used = b.d === d ? b.n : 0; if (used >= 500) throw new Error("سقف روزانه BrsApi در این گوشی پر شد"); lsSet("brsBudget", { d, n: used + 1 });

@@ -8,3 +8,6 @@ self.addEventListener("fetch", (e) => {
   if (e.request.mode === "navigate") e.respondWith(fetch(e.request).then((r) => keep(SHELL, r)).catch(() => caches.match(SHELL)));
   else if (u.pathname.includes("/assets/")) e.respondWith(caches.match(e.request).then((h) => h || fetch(e.request).then((r) => keep(e.request, r))));
 });
+// اعلان: متن رمزشده را خود مرورگر باز می‌کند
+self.addEventListener("push", (e) => { let m = {}; try { m = e.data.json(); } catch { m = { title: "پارسیس", body: "اپ را باز کن." }; } e.waitUntil(self.registration.showNotification(m.title || "پارسیس", { body: m.body || "", tag: m.tag, renotify: !!m.tag, icon: "icon-192.png", badge: "icon-192.png", dir: "rtl", lang: "fa", requireInteraction: !!m.urgent, vibrate: m.urgent ? [300, 100, 300] : [120] })); });
+self.addEventListener("notificationclick", (e) => { e.notification.close(); e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((c) => (c[0] ? c[0].focus() : self.clients.openWindow(SHELL)))); });

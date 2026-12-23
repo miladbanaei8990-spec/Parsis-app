@@ -12,7 +12,7 @@ export const EVID: Record<string, string> = {
   "کاوردکال": "بک‌تست پارسیس: در بازار خنثی از مبنا بدتر (t = −6.9)؛ فقط وقتی اختیار گران است معنی دارد", "کالر": "بک‌تست پارسیس (قیمت مدل): مزیت کوچک مثبت (t = 5.6)", "اسپرد صعودی": "آزمون پارسیس با قیمت واقعی: بدون مزیت (t = −0.8)", "اسپرد نزولی": "بک‌تست پارسیس: زیان‌ده (t = −7.4)",
   "فروش پوت": "بیشتر وقت‌ها سود کوچک، گاهی زیان خیلی بزرگ؛ با چند روز صف فروش راه خروج نداری. فقط اگر حاضری دارایی را به قیمت اعمال بخری",
 };
-export type Strat = { name: string; view: Outlook; underlying: string; days: number; legs: SLeg[]; net: number; margin: number; capital: number; ev: number; ev_pct: number; ev_annual: number; pop: number; worst: number; worst_pct: number; max_gain: Num; max_loss: number; even: number[]; spot: number; capacity: Num; ivr: Num; score: number; est: boolean };
+export type Strat = { name: string; view: Outlook; underlying: string; days: number; legs: SLeg[]; net: number; margin: number; capital: number; ev: number; ev_pct: number; ev_annual: number; pop: number; worst: number; worst_pct: number; max_gain: Num; max_loss: number; even: number[]; flat: number; spot: number; capacity: Num; ivr: Num; score: number; est: boolean };
 
 export type Dist = { S: number; days: number; ST: number[]; vol: number };
 /** نمونه‌برداری بلوکی از بازده‌های واقعی، با نوسانِ پیش‌بینی‌شده و میانگین برابر نرخ درآمد ثابت */
@@ -37,7 +37,7 @@ export function evaluate(name: string, view: Outlook, underlying: string, legs: 
   if (raw && legs.some((l) => l.side > 0 && l.what !== "ua")) { const G0 = Array.from({ length: 60 }, (_, i) => payoff(legs, d.S * (0.1 + i * 0.05), f) - net), low = Math.min(...G0), bounded = Math.abs(G0[59] - G0[58]) < d.S * 2e-3 || G0[59] > G0[58]; if (bounded) margin = Math.min(raw, Math.max(-low - Math.max(net, 0), 0)); }
   const capital = Math.max(net, 0) + margin, PL = d.ST.map((s) => payoff(legs, s, f) - net), carry = capital * ((1 + rf) ** (d.days / 365) - 1), ev = mean(PL)! - carry, sorted = [...PL].sort((a, b) => a - b), worst = mean(sorted.slice(0, Math.max(1, Math.floor(PL.length * 0.05))))!;
   const grid = Array.from({ length: 241 }, (_, i) => d.S * (0.2 + i * 0.01)), G = grid.map((s) => payoff(legs, s, f) - net), up = G[240] - G[239] > d.S * 1e-4, even: number[] = []; for (let i = 1; i < G.length; i++) if (G[i - 1] < 0 !== G[i] < 0) even.push(grid[i - 1] + ((grid[i] - grid[i - 1]) * -G[i - 1]) / (G[i] - G[i - 1]));
-  return { name, view, underlying, days: d.days, legs, net, margin, capital, ev, ev_pct: ev / capital, ev_annual: (ev / capital) * (365 / d.days), pop: PL.filter((x) => x > 0).length / PL.length, worst, worst_pct: worst / capital, max_gain: up ? null : Math.max(...G), max_loss: Math.min(...G), even, spot: d.S, capacity: cap, ivr: iv ? iv / d.vol : null, // دنباله کم‌احتمال ولی سنگین (مثل فروش پوت) با زیان در حرکت ۳۰٪ هم سنجیده می‌شود، نه فقط بدترین ۵٪
+  return { name, view, underlying, days: d.days, legs, net, margin, capital, ev, ev_pct: ev / capital, ev_annual: (ev / capital) * (365 / d.days), pop: PL.filter((x) => x > 0).length / PL.length, worst, worst_pct: worst / capital, max_gain: up ? null : Math.max(...G), max_loss: Math.min(...G), even, flat: payoff(legs, d.S, f) - net, spot: d.S, capacity: cap, ivr: iv ? iv / d.vol : null, // دنباله کم‌احتمال ولی سنگین (مثل فروش پوت) با زیان در حرکت ۳۰٪ هم سنجیده می‌شود، نه فقط بدترین ۵٪
     score: ev / Math.max(-worst, 0.35 * -Math.min(0, ...[0.7, 1.3].map((k) => payoff(legs, d.S * k, f) - net)), capital * 0.02), est };
 }
 const good = (o: Opt) => pos(o.bid) && pos(o.ask) && o.ask >= o.bid && (o.ask - o.bid) / ((o.ask + o.bid) / 2) <= MAXSP && o.value > 0;
@@ -72,7 +72,7 @@ export function scan(all: Opt[], hist: Record<string, Series>, rf: number): Scan
 }
 
 // ---------- آپشن روی دارایی خودت ----------
-export type Overlay = { name: string; legs: SLeg[]; days: number; contracts: number; cash: number; ev_diff_pct: number; worst_before: number; worst_after: number; cap_pct: Num; pop: number; ivr: Num; est: boolean; advice: "پیشنهاد" | "ممکن"; why: string };
+export type Overlay = { name: string; legs: SLeg[]; days: number; contracts: number; cash: number; ev_diff_pct: number; worst_before: number; worst_after: number; cap_pct: Num; cush: number; pop: number; ivr: Num; est: boolean; advice: "پیشنهاد" | "ممکن"; why: string };
 export function overlay(symbol: string, qty: number, all: Opt[], h: Series, rf: number, trend: number): Overlay[] {
   const g = all.filter((o) => o.underlying === symbol && o.days_left >= 10 && o.days_left <= 100 && good(o)); if (!g.length || qty < 1000) return []; const S = g[0].spot, f = FEES[g[0].etf ? "etf" : "stock"], out: Overlay[] = [];
   for (const days of new Set(g.map((o) => o.days_left))) {
@@ -80,7 +80,7 @@ export function overlay(symbol: string, qty: number, all: Opt[], h: Series, rf: 
     const add = (name: string, L: [Opt, 1 | -1][]) => {
       const iv = median(L.map(([o]) => o.iv)), x = evaluate(name, "خنثی", symbol, [ua, ...L.map(([o, s]) => leg(o, s))], d, rf, f, cap(L), iv, g[0].uaBlocked), n = Math.min(Math.floor(qty / 1000), x.capacity ?? Infinity); if (n < 1) return; const cash = L.reduce((s, [o, sd]) => s - sd * leg(o, sd).price * (1 + sd * f.oBuy), 0) * n * 1000, k = L.find(([o, s]) => o.kind === "call" && s < 0)?.[0].strike, diff = (x.ev - alone.ev) / S, rich = (x.ivr ?? 0) > 1.1;
       const yes = name === "کاوردکال" ? diff > 0 && rich && trend < 0.5 : trend < -0.1 && (name === "کالر" ? diff > -0.01 : diff > -0.015);
-      out.push({ name, legs: x.legs.slice(1), days, contracts: n, cash, ev_diff_pct: diff, worst_before: alone.worst / S, worst_after: x.worst / S, cap_pct: k ? (k * (1 - f.ex - f.tax) + cash / (n * 1000)) / S - 1 : null, pop: x.pop, ivr: x.ivr, est: x.est, advice: yes ? "پیشنهاد" : "ممکن",
+      out.push({ name, cush: cash / (n * 1000) / S, legs: x.legs.slice(1), days, contracts: n, cash, ev_diff_pct: diff, worst_before: alone.worst / S, worst_after: x.worst / S, cap_pct: k ? (k * (1 - f.ex - f.tax) + cash / (n * 1000)) / S - 1 : null, pop: x.pop, ivr: x.ivr, est: x.est, advice: yes ? "پیشنهاد" : "ممکن",
         why: name === "کاوردکال" ? (yes ? "اختیارها گران‌تر از نوسان واقعی‌اند و روند تند صعودی نیست" : trend >= 0.5 ? "روند تند صعودی است؛ سقف گذاشتن روی سود به‌صرفه نیست" : "اختیارها گران نیستند؛ پولی که می‌گیری جبران سقف سود را نمی‌کند") : yes ? "روند ضعیف است و هزینه بیمه کم" : trend >= -0.1 ? "روند ضعیف نیست؛ بیمه الان ضروری نیست" : "بیمه گران است" });
     };
     for (const c of C) add("کاوردکال", [[c, -1]]); for (const p of P) { add("پوت محافظ", [[p, 1]]); for (const c of C) if (c.strike > S * 1.03) add("کالر", [[p, 1], [c, -1]]); }

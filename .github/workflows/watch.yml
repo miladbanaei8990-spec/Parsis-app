@@ -1,3 +1,4 @@
+# آزمایش صف جدا دارد: گیت‌هاب در هر صف فقط آخرین اجرای منتظر را نگه می‌دارد و بقیه را دور می‌اندازد.
 # پایش ابری: تا وقتی از داخل اپ وصل نشود خاموش است. زمان‌ها به UTC (تهران = UTC+3:30).
 name: Alerts
 run-name: Alerts
@@ -7,9 +8,11 @@ on:
     - cron: "*/5 5-8 * * 0-3,6"
     - cron: "*/15 9-14 * * 0-3,6"
   workflow_dispatch:
-    inputs: { data: { description: encrypted plan, required: false, default: "" } }
+    inputs:
+      data: { description: encrypted plan, required: false, default: "" }
+      test: { description: send a test notification, required: false, default: "" }
 permissions: { contents: read }
-concurrency: { group: alerts, cancel-in-progress: false }
+concurrency: { group: "alerts-${{ inputs.test == '1' && github.run_id || 'state' }}", cancel-in-progress: false }
 jobs:
   tick:
     runs-on: ubuntu-latest
@@ -20,7 +23,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with: { path: .state, key: "alerts-${{ github.run_id }}", restore-keys: alerts- }
       - run: node watch/watch.mjs
-        env: { PARSIS_LINK: "${{ secrets.PARSIS_LINK }}", PARSIS_DATA: "${{ inputs.data }}" }
-      - if: always()
+        env: { PARSIS_LINK: "${{ secrets.PARSIS_LINK }}", PARSIS_DATA: "${{ inputs.data }}", PARSIS_TEST: "${{ inputs.test }}" }
+      - if: always() && inputs.test != '1'
         uses: actions/cache/save@v4
         with: { path: .state, key: "alerts-${{ github.run_id }}" }

@@ -140,6 +140,15 @@ async function once() {
     return;
   }
   const L = JSON.parse(new TextDecoder().decode(un64(raw)));
+  if (process.env.PARSIS_TEST === "1") {
+    const m = (await tick(empty(), "test", /* @__PURE__ */ new Date(), null)).out[0], s = await send(L, m).catch((e) => {
+      console.log("network " + String(e?.cause?.code ?? "").slice(0, 20));
+      return 0;
+    });
+    console.log(`test push status ${s}`);
+    if (s < 200 || s >= 300) process.exitCode = 1;
+    return;
+  }
   let st = empty();
   if (existsSync(F)) try {
     st = await open_(readFileSync(F, "utf8"), L.key);
@@ -165,7 +174,7 @@ async function once() {
   for (const m of r.out) {
     const s = await send(L, m).catch(() => 0);
     s >= 200 && s < 300 ? ok++ : bad++;
-    if (s === 404 || s === 410) console.log("subscription expired");
+    if (s < 200 || s >= 300) console.log(`push status ${s}`);
   }
   mkdirSync(".state", { recursive: true });
   writeFileSync(F, await seal(r.st, L.key));

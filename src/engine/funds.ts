@@ -101,7 +101,7 @@ export function simulate(b: Panel, px: Panel, k = 1, margin = MARGIN, horizon = 
 
 export function histStats(v: readonly number[]) {
   const ret = (n: number) => (v.length > n ? v[v.length - 1] / v[v.length - 1 - n] - 1 : null), w = v.slice(-250); let m = -Infinity, dd = 0; for (const x of w) { m = Math.max(m, x); dd = Math.min(dd, x / m - 1); }
-  return { r5: ret(5), r21: ret(21), r63: ret(63), r245: ret(245), vol: vol60(v), dd: v.length > 20 ? dd : null, spark: v.slice(-60) as number[] };
+  return { r3: ret(3), r5: ret(5), r21: ret(21), r63: ret(63), r245: ret(245), vol: vol60(v), dd: v.length > 20 ? dd : null, spark: v.slice(-60) as number[] };
 }
 /** تاریخچه تا دیروز + قیمت لحظه‌ای امروز */
 export const withLive = (s: Series, last: number, today: string): Series => { const d = [...s.d], v = [...s.v]; while (d.length && d[d.length - 1] >= today) { d.pop(); v.pop(); } return { d: [...d, today], v: [...v, last] }; };
@@ -154,11 +154,11 @@ export function switches(rows: SwRow[], phi: Num, held: string[] | null, horizon
   return out.sort((x, y) => y.net - x.net);
 }
 
-export type FundRow = Tape & { symbol: string; name: string; cls: string; cls_fa: string; price: number; nav: number; bubble: number; change: Num; value: number; liq: number; annual_63: Num; r5: Num; r21: Num; r63: Num; r245: Num; vol: Num; dd: Num };
+export type FundRow = Tape & { symbol: string; name: string; cls: string; cls_fa: string; price: number; nav: number; bubble: number; change: Num; value: number; liq: number; annual_63: Num; r3: Num; r5: Num; r21: Num; r63: Num; r245: Num; vol: Num; dd: Num };
 export function allFunds(rows: Row[], hist: Record<string, Series>) {
   const out: FundRow[] = rows.filter((r) => r.nav).map((r) => {
     const cls = classify(r.symbol, r.name), h = hist[r.symbol], s = h && h.v.length > 5 ? histStats(h.v) : null;
-    return { symbol: r.symbol, name: r.name, cls, cls_fa: CLASSES[cls], price: r.last, nav: r.nav!, bubble: r.last / r.nav! - 1, change: r.prev ? r.last / r.prev - 1 : null, value: r.value, liq: liqOf(r), annual_63: s?.r63 != null ? (1 + s.r63) ** (245 / 63) - 1 : null, ...tape(r), r5: s?.r5 ?? null, r21: s?.r21 ?? null, r63: s?.r63 ?? null, r245: s?.r245 ?? null, vol: s?.vol ?? null, dd: s?.dd ?? null };
+    return { symbol: r.symbol, name: r.name, cls, cls_fa: CLASSES[cls], price: r.last, nav: r.nav!, bubble: r.last / r.nav! - 1, change: r.prev ? r.last / r.prev - 1 : null, value: r.value, liq: liqOf(r), annual_63: s?.r63 != null ? (1 + s.r63) ** (245 / 63) - 1 : null, ...tape(r), r3: s?.r3 ?? null, r5: s?.r5 ?? null, r21: s?.r21 ?? null, r63: s?.r63 ?? null, r245: s?.r245 ?? null, vol: s?.vol ?? null, dd: s?.dd ?? null };
   }).sort((a, b) => b.liq - a.liq);
   const fx = out.filter((x) => x.cls === "fixed" && x.annual_63 !== null && (x.vol ?? 1) < 0.05).map((x) => x.annual_63);
   return { rows: out, classes: Object.fromEntries(Object.keys(CLASSES).map((k) => [k, out.filter((x) => x.cls === k).length])), market_rf: fx.length >= 3 ? median(fx) : null, rf_funds: fx.length };

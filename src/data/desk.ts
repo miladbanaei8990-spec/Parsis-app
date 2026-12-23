@@ -158,8 +158,8 @@ export function addPosition(d: { symbol: string; kind: Position["kind"]; side: 1
 export const editPosition = (id: number, d: Partial<Pick<Position, "stop" | "target" | "qty" | "price">>) => savePos(positions().map((p) => (p.id === id ? { ...p, ...d } : p)));
 export function closePosition(id: number, price: number) { const p = positions().find((x) => x.id === id); if (!p || !(price >= 0)) throw new Error("قیمت نامعتبر است"); const s = -p.side; savePos(positions().map((x) => (x.id === id ? { ...x, status: "closed", close_price: price, closed: M.today() } : x))); cash(cash() - s * p.qty * p.size * price * (1 + s * fee(p.kind, s, p.cls))); }
 export const deletePosition = (id: number) => savePos(positions().filter((x) => x.id !== id));
-export const backup = () => JSON.stringify({ app: "parsis", v: 1, at: new Date().toISOString(), fills: fills(), positions: positions(), cash: cash(), equity: settings().equity, risk: settings().risk });
-export function restore(t: string) { const j = JSON.parse(t); if (j.app !== "parsis" || !Array.isArray(j.positions)) throw new Error("این فایل پشتیبان پارسیس نیست"); savePos(j.positions); lsSet("fills", Array.isArray(j.fills) ? j.fills : []); cash(Number(j.cash) || 0); lsSet("settings", { ...settings(), equity: Number(j.equity) || 1e10, risk: Number(j.risk) || 0.01 }); }
+export const backup = () => JSON.stringify({ app: "parsis", v: 1, at: new Date().toISOString(), fills: fills(), positions: positions(), cash: cash(), equity: settings().equity, risk: settings().risk, fwd: lsGet("fwd", null) });
+export function restore(t: string) { const j = JSON.parse(t); if (j.app !== "parsis" || !Array.isArray(j.positions)) throw new Error("این فایل پشتیبان پارسیس نیست"); savePos(j.positions); if (j.fwd?.v === 1 && Array.isArray(j.fwd.L)) lsSet("fwd", j.fwd); lsSet("fills", Array.isArray(j.fills) ? j.fills : []); cash(Number(j.cash) || 0); lsSet("settings", { ...settings(), equity: Number(j.equity) || 1e10, risk: Number(j.risk) || 0.01 }); }
 
 // ---------- تیک «انجام دادم» ----------
 export const fills = () => lsGet<Fill[]>("fills", []);

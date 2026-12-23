@@ -5,7 +5,7 @@ import type { Series } from "../engine/math";
 import { enrich } from "../engine/options";
 import { classify } from "../engine/funds";
 import type { Opt, Row } from "../engine/types";
-import { kvGet, kvSet, lsGet, lsSet, settings } from "./db"; import * as Cal from "../engine/calendar";
+import { kvKeys, kvGet, kvSet, lsGet, lsSet, settings } from "./db"; import * as Cal from "../engine/calendar";
 const B = "https://cdn.tsetmc.com/api";
 const TOTAL = "32097828799138957", EW = "67130298613737946";
 type J = Record<string, any>;
@@ -256,23 +256,25 @@ export type HProg = { on: boolean; done: number; total: number; hit: number; got
 export const hprog: HProg = { on: false, done: 0, total: 0, hit: 0, got: 0, empty: 0, from: 0, stop: false, enough: 0, slow: false, why: {} };
 /** بلندترین بازه اخیر که دست‌کم سه‌چهارم جلسه‌هایش رسیده؛ کمتر از ۶۰ جلسه به کار آزمون نمی‌آید. L به ترتیب زمان */
 export function usable(L: string[], has: (d: string) => boolean, min = 60): string[] { let lost = 0, best = 0; for (let k = 1; k <= L.length; k++) { if (!has(L[L.length - k])) lost++; if (k >= min && lost <= k * 0.25) best = k; } return best ? L.slice(-best) : []; }
+/** چند جلسه هنوز در گوشی نیست */
+export async function lacking(R: Row[], sessions: number): Promise<number> { const K = await kvKeys("m5:"); let c = 0; for (const r of R) for (const d of (bars(r.ins)?.d ?? []).filter((d) => d < today()).slice(-sessions)) if (!K.has(`m5:${r.ins}:${d}`)) c++; return c; }
 /** ریز معاملات هر جلسه یک بار از بورس گرفته و در گوشی نگه داشته می‌شود؛ قطع و وصل شدن کار را از اول شروع نمی‌کند.
- *  بورس درخواست‌های پشت‌سرهم را محدود می‌کند؛ فاصله درخواست‌ها با هر خطا دو برابر و با هر موفقیت کمی کوتاه‌تر می‌شود. هر جلسه تا پنج بار، از بار دوم با منبع جایگزین.
+ *  بورس درخواست‌های پشت‌سرهم را محدود می‌کند؛ فاصله درخواست‌ها با هر خطا دو برابر و با هر موفقیت کمی کوتاه‌تر می‌شود. هر جلسه تا پنج بار، یک در میان از دو منبع؛ بعد از چند نمونه، منبع سریع‌تر اول پرسیده می‌شود.
  *  خطای شبکه هیچ‌وقت «روز بی‌داده» حساب نمی‌شود؛ فقط پاسخ خالی هر دو منبع برای سه سهم آن روز را کنار می‌گذارد. */
-export async function hours(R: Row[], sessions: number): Promise<{ H: Record<string, { m5: Bars; day: Bars }>; miss: number; want: number }> {
+export async function hours(R: Row[], sessions: number): Promise<{ H: Record<string, { m5: Bars; day: Bars }>; miss: number; want: number; lost: Record<string, string[]> }> {
   const S = R.map((r) => ({ s: r.symbol, ins: r.ins, D: bars(r.ins)!, L: bars(r.ins)!.d.filter((d) => d < today()).slice(-sessions), got: new Map<string, Bars>() })), jobs: [number, string][] = []; for (let k = 1; k <= sessions; k++) S.forEach((x, i) => { const d = x.L[x.L.length - k]; if (d) jobs.push([i, d]); });
   Object.assign(hprog, { on: true, done: 0, total: jobs.length, hit: 0, got: 0, empty: 0, from: Date.now(), stop: false, enough: S.length * 70, slow: false, why: {} }); const need: [number, string, number][] = [], tick = () => { if (hprog.done % 5 === 0 || hprog.done === hprog.total) say({}); };
   try {
     await pool(jobs, 24, async ([i, d]) => { const x = S[i], c = await kvGet<Bars>(`m5:${x.ins}:${d}`); if (c) { x.got.set(d, fit(c, x.D, d)); hprog.done++; hprog.hit++; tick(); } else need.push([i, d, 0]); }); need.sort((a, b) => (a[1] === b[1] ? a[0] - b[0] : a[1] < b[1] ? 1 : -1)); hprog.from = Date.now(); say({});
-    const none = new Map<string, number>(); let gap = 150, next = 0, row = 0, busy = 0, at = 0; const slot = async () => { const t = Math.max(Date.now(), next); next = t + gap; await wait(t - Date.now()); };
+    const none = new Map<string, number>(); let gap = 150, next = 0, row = 0, busy = 0, at = 0, turn = 0; const spd = [[0, 0], [0, 0]], fast = () => (spd[0][0] >= 8 && spd[1][0] >= 8 ? +(spd[1][1] / spd[1][0] < spd[0][1] / spd[0][0]) : turn++ % 2); const slot = async () => { const t = Math.max(Date.now(), next); next = t + gap; await wait(t - Date.now()); };
     /* تلاش دوباره نزدیک می‌ماند تا وسط بازه سوراخ نشود */ const later = (j: (typeof need)[number]) => { need.splice(Math.min(need.length, at + 60), 0, j); };
     const one = async () => { while (!hprog.stop && row < 25) { const j = need[at]; if (!j) { if (!busy) return; await wait(150); continue; } at++; const [i, d, tries] = j, x = S[i]; if ((none.get(d) ?? 0) >= 3) { hprog.empty++; hprog.done++; tick(); continue; } busy++;
-      try { await slot(); if (hprog.stop) return; const b = await dayBars(x.ins, d, tries % 2 === 1); row = 0; gap = Math.max(120, gap * 0.97); hprog.slow = gap > 700; if (b) { x.got.set(d, fit(b, x.D, d)); hprog.got++; hprog.done++; } else if (tries >= 3) { none.set(d, (none.get(d) ?? 0) + 1); hprog.empty++; hprog.done++; } else later([i, d, tries + 1]); }
+      try { await slot(); if (hprog.stop) return; const k = (fast() + tries) % 2, t0 = Date.now(), b = await dayBars(x.ins, d, k === 1); if (b) { spd[k][0]++; spd[k][1] += Date.now() - t0; } row = 0; gap = Math.max(120, gap * 0.97); hprog.slow = gap > 700; if (b) { x.got.set(d, fit(b, x.D, d)); hprog.got++; hprog.done++; } else if (tries >= 3) { none.set(d, (none.get(d) ?? 0) + 1); hprog.empty++; hprog.done++; } else later([i, d, tries + 1]); }
       catch (e) { row++; const m = (e as Error).name === "AbortError" ? "کندی پاسخ" : /^HTTP/.test((e as Error).message) ? (e as Error).message : "قطع اتصال"; hprog.why[m] = (hprog.why[m] ?? 0) + 1; gap = Math.min(3000, gap * 2); hprog.slow = gap > 700; next = Math.max(next, Date.now() + Math.min(15000, 1000 * row)); if (tries >= 4) hprog.done++; else later([i, d, tries + 1]); }
       finally { busy--; } tick(); } };
     await Promise.all(Array.from({ length: 4 }, one));
   } finally { hprog.on = false; say({}); }
-  let miss = 0, want = 0; const H: Record<string, { m5: Bars; day: Bars }> = {}; for (const x of S) { const L = usable(x.L, (d) => x.got.has(d)); if (!L.length) continue; miss += L.filter((d) => !x.got.has(d)).length; want += L.length; H[x.s] = { day: x.D, m5: join(L.map((d) => { const b = x.got.get(d); if (b) return b; const i = x.D.d.indexOf(d); return { d: [d + " 09:00"], o: [x.D.o[i]], h: [x.D.h[i]], l: [x.D.l[i]], c: [x.D.c[i]] }; })) }; } return { H, miss, want };
+  let miss = 0, want = 0; const H: Record<string, { m5: Bars; day: Bars }> = {}, lost: Record<string, string[]> = {}; for (const x of S) { const L = usable(x.L, (d) => x.got.has(d)); if (!L.length) continue; lost[x.s] = L.filter((d) => !x.got.has(d)); miss += L.filter((d) => !x.got.has(d)).length; want += L.length; H[x.s] = { day: x.D, m5: join(L.map((d) => { const b = x.got.get(d); if (b) return b; const i = x.D.d.indexOf(d); return { d: [d + " 09:00"], o: [x.D.o[i]], h: [x.D.h[i]], l: [x.D.l[i]], c: [x.D.c[i]] }; })) }; } return { H, miss, want, lost };
 }
 export type Intra = { b: Bars; days: number; want: number; live: boolean; miss: string[] };
 /** چند جلسه اخیر + امروز، هم‌مقیاس با کندل روزانه تعدیل‌شده */

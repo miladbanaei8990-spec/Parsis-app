@@ -1,5 +1,5 @@
 // برنامه روز: دستورها با بازه قیمت، حد ضرر، هدف و مبلغ؛ خروجی خالص و قابل آزمون.
-import type { Move, State } from "./allocate";
+import type { Move, State } from "./allocate"; import { isOff, nextWork } from "./calendar";
 import type { Level, Sync } from "./alerts";
 import type { HopMove, HopOut } from "./hop";
 import { Num, Series, clip, logRet, mean, ok, std } from "./math";
@@ -61,7 +61,7 @@ export function toSync(p: Plan): Sync {
   return { v: 1, day: p.day, title: `برنامه امروز، بازار ${REG[p.regime].name}`, body: [n || "امروز معامله‌ای لازم نیست؛ دارایی‌ها را نگه دار.", ...L].join("\n"), levels: p.levels };
 }
 /** روز اجرای برنامه: تا ۱۲:۳۰ همان روز، بعد از آن روز معاملاتی بعد */
-export function planDay(day: string, min: number): string { const d = new Date(day + "T00:00:00Z"), off = () => [4, 5].includes(d.getUTCDay()); if (min > 750 && !off()) d.setUTCDate(d.getUTCDate() + 1); while (off()) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+export function planDay(day: string, min: number): string { return isOff(day) || min > 750 ? nextWork(day) : day; }
 
 // ---------- کارنامه برنامه‌های قبلی ----------
 export type Rec = { day: string; s: string; stop: number; target: number; hold: number; ev: Ev4 };

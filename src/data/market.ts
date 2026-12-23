@@ -4,7 +4,7 @@ import type { Series } from "../engine/math";
 import { enrich } from "../engine/options";
 import { classify } from "../engine/funds";
 import type { Opt, Row } from "../engine/types";
-import { kvGet, kvSet, lsGet, lsSet, settings } from "./db";
+import { kvGet, kvSet, lsGet, lsSet, settings } from "./db"; import * as Cal from "../engine/calendar";
 const B = "https://cdn.tsetmc.com/api";
 const TOTAL = "32097828799138957", EW = "67130298613737946";
 type J = Record<string, any>;
@@ -14,9 +14,24 @@ const n = (x: unknown): number => { const v = Number(x); return Number.isFinite(
 // ---------- زمان تهران ----------
 const parts = (d = new Date()) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value])); return { day: `${p.year}-${p.month}-${p.day}`, min: +p.hour * 60 + +p.minute }; };
 export const today = () => parts().day;
-export const isOpen = () => { const { day, min } = parts(), w = new Date(day + "T00:00:00Z").getUTCDay(); return w !== 4 && w !== 5 && min >= 540 && min <= 750; };
+export const isOpen = () => { const { day, min } = parts(); return !Cal.isOff(day) && min >= 540 && min <= 750; };
 /** آخرین جلسه‌ای که قیمت پایانی‌اش قطعی است (بعد از ۱۴:۰۰)؛ تاریخچه فقط با جلسه تازه دوباره گرفته می‌شود */
-const settled = () => { const { day, min } = parts(), d = new Date(day + "T00:00:00Z"); if (min < 840) d.setUTCDate(d.getUTCDate() - 1); while ([4, 5].includes(d.getUTCDay())) d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
+const settled = () => { const { day, min } = parts(); return Cal.isOff(day) || min < 840 ? Cal.prevWork(day) : day; };
+
+// ---------- تعطیلی‌های خارج از تقویم ----------
+export const marks = () => lsGet<Cal.Mark[]>("marks", []); Cal.setMarks(marks());
+const putMarks = (L: Cal.Mark[]) => { const old = Cal.addDays(today(), -400), v = L.filter((m) => m.day >= old); lsSet("marks", v); Cal.setMarks(v); };
+/** null یعنی برگشت به حالت خودکار */
+export const markDay = (day: string, off: boolean | null) => { const L = marks().filter((m) => !(m.day === day && m.src === "manual")); putMarks(off === null ? L : [...L, { day, off, src: "manual", text: off ? "تعطیلی که خودت ثبت کردی" : "خودت باز ثبت کردی" }]); };
+export const notice = { at: 0, error: "", n: 0 };
+/** اطلاعیه‌های خود بورس (پیام ناظر)؛ هر ساعت یک بار. true یعنی تقویم عوض شد */
+export async function readNotices(force = false): Promise<boolean> {
+  if (!force && Date.now() - notice.at < 3600_000) return false; notice.at = Date.now(); const before = JSON.stringify(marks()); try { const R = (await Promise.all([0, 1].map((f) => getJson(`${B}/Msg/GetMsgByFlow/${f}/100`, 20000).then((j) => (j.msg ?? []) as J[], (e) => { if (!f) throw e; return [] as J[]; })))).flat(); notice.n = R.length; notice.error = R.length ? "" : "فهرست اطلاعیه خالی بود"; const from = Cal.addDays(today(), -20), add: Cal.Mark[] = []; for (const r of R) { const d = iso(r.dEven); if (d < from) continue; for (const day of Cal.readNotice(String(r.tseTitle ?? ""), String(r.tseDesc ?? ""), d)) if (!add.some((x) => x.day === day)) add.push({ day, off: true, src: "tsetmc", text: "تعطیلی اعلام‌شده بورس" }); } putMarks([...marks().filter((m) => !(m.src === "tsetmc" && add.some((a) => a.day === m.day))), ...add]); } catch (e) { notice.error = (e as Error).message; } return JSON.stringify(marks()) !== before;
+}
+/** تابلو حرف آخر را می‌زند: بیست دقیقه بعد از شروع هیچ معامله‌ای نیست ⇒ تعطیل؛ معامله هست ⇒ باز، حتی اگر تقویم چیز دیگری بگوید */
+function boardSays(traded: boolean, n: number): void { const { day, min } = parts(), L = marks(), had = L.find((m) => m.day === day && m.src === "board"); if (n < 300 || min < 560 || min > 750) return; const planned = Cal.offInfo(day), rest = L.filter((m) => m !== had); if (traded) { if (had?.off || (planned && !had)) { if (Cal.getMark(day)?.src !== "manual") { Cal.setMarks(rest); putMarks(Cal.offInfo(day) ? [...rest, { day, off: false, src: "board", text: "بازار باز است" }] : rest); } } } else if (!planned) putMarks([...rest, { day, off: true, src: "board", text: "امروز معامله‌ای انجام نشده" }]); }
+/** روزهای هفته که در شاخص معامله ندارند و در تقویم رسمی هم نیستند: تعطیلی‌های ناگهانی گذشته */
+export async function pastSudden(): Promise<string[]> { const d = (await index("ew").catch(() => ({ d: [] as string[], v: [] }))).d; if (d.length < 50) return []; const S = new Set(d), out: string[] = [], a = Cal.fromJ(Cal.OFFICIAL_FROM, 1, 5); for (let x = d[d.length - 1]; x >= a; x = Cal.addDays(x, -1)) { const w = Cal.dow(x); if (w !== 4 && w !== 5 && !S.has(x) && !Cal.yearOff(Cal.toJ(x)[0]).has(x)) out.push(x); } return out; }
 
 // ---------- شبکه ----------
 export type Status = { source: "tsetmc" | "brsapi" | null; at: number | null; done: number; total: number; label: string; error: string | null; session: string | null };
@@ -82,7 +97,7 @@ async function load(): Promise<Market> {
 }
 /** بعد از نیمه‌شب تا اولین معامله، تابلو ارزش و سفارش و حقیقی/حقوقی را صفر می‌دهد ⇒ آخرین جلسه مبنا می‌شود */
 async function complete(rows: Row[]): Promise<Market> {
-  const traded = rows.some((r) => r.value > 0), lv = (await kvGet<Record<string, number>>("lv")) ?? {}, base = { at: Date.now(), source: "tsetmc" as const };
+  const traded = rows.some((r) => r.value > 0); boardSays(traded, rows.length); const lv = (await kvGet<Record<string, number>>("lv")) ?? {}, base = { at: Date.now(), source: "tsetmc" as const };
   if (traded) {
     if (parts().min >= 755) { await kvSet("snap", { day: today(), rows }); await kvSet("lv", { ...lv, ...Object.fromEntries(rows.filter((r) => r.value > 0).map((r) => [r.ins, r.value])) }); }
     else for (const r of rows) r.liq = lv[r.ins];
@@ -225,6 +240,7 @@ export async function flows(ins: string): Promise<Awaited<ReturnType<typeof clie
 export async function report(): Promise<string> {
   const out: string[] = [`parsis v5 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";
   const go = async (t: string, u: string, f: (j: J) => unknown) => { const a = Date.now(); try { const j = await getJson(B + u, 30000); out.push(`${t} [${Date.now() - a}ms] ${cut(f(j))}`); } catch (e) { out.push(`${t} [${Date.now() - a}ms] ERROR ${(e as Error).message}`); } };
+  await go("msg", "/Msg/GetMsgByFlow/0/5", (j) => ({ n: j.msg?.length, x: j.msg?.[0] })); out.push(`calendar off=${JSON.stringify(Cal.offInfo(today()))} marks=${JSON.stringify(marks())} notice=${JSON.stringify(notice)}`);
   let g: J | undefined, k: J | undefined;
   await go("watch", "/ClosingPrice/GetMarketWatch?market=0&industrialGroup=&paperTypes%5B0%5D=1&showTraded=false&withBestLimits=true", (j) => { const w = (j.marketwatch ?? []) as J[]; g = w.find((r) => norm(r.lva) === "عیار"); k = w.find((r) => norm(r.lva) === "فولاد"); return { n: w.length, stocks: w.filter((r) => isStock(r.insID)).length, navs: w.filter((r) => n(r.pRedTran) > 0).length, traded: w.filter((r) => n(r.qtc) > 0).length, mcap: w.filter((r) => n(r.ztd) > 0).length }; });
   out.push("عیار " + cut(g, 700), "فولاد " + cut(k, 700)); const day = (status.session ?? "").replace(/-/g, "");

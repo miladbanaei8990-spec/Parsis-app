@@ -103,7 +103,7 @@ function now(R, base, min) {
   return { min, n: S2.length, up: S2.filter((r) => r.last > r.prev).length / n, chg: S2.reduce((a, r) => a + r.last / r.prev - 1, 0) / n, bq: S2.filter((r) => qstate(r) > 0).length / n, sq: S2.filter((r) => qstate(r) < 0).length / n, val: v, net: b - s, pw: nb && ns && s ? b / nb / (s / ns) : 1 };
 }
 function events(R, base, mine, was, day, min) {
-  const P = was?.day === day ? was : null, out = [], M = now(R, base, min), q = {}, k = frac(min), gap = P ? min - P.min : 0, add = (key, s, kind, title, body, tone, w) => {
+  const P = was?.day === day ? was : null, out = [], M = now(R, base, min), q = {}, k = frac(min), gap2 = P ? min - P.min : 0, add = (key, s, kind, title, body, tone, w) => {
     const m2 = !!s && mine.has(s);
     out.push({ key, at: min, s, kind, title, body, tone, w: m2 ? w + 5 : w, mine: m2 });
   };
@@ -120,9 +120,9 @@ function events(R, base, mine, was, day, min) {
       else if (o[2] === 1) add(`qx+:${r.s}`, r.s, "queue", `\u0635\u0641 \u062E\u0631\u06CC\u062F ${r.s} \u0631\u06CC\u062E\u062A`, `\u0642\u06CC\u0645\u062A ${f2(r.last)}\u060C ${p(ch)}. \u062E\u0631\u06CC\u062F\u0627\u0631\u0647\u0627 \u0639\u0642\u0628 \u0646\u0634\u0633\u062A\u0646\u062F.`, "dn", 3 + big);
       else add(`qx-:${r.s}`, r.s, "queue", `\u0635\u0641 \u0641\u0631\u0648\u0634 ${r.s} \u062C\u0645\u0639 \u0634\u062F`, `\u0642\u06CC\u0645\u062A ${f2(r.last)}\u060C ${p(ch)}. \u067E\u0648\u0644 \u0648\u0627\u0631\u062F \u0634\u062F\u0647 \u0627\u0633\u062A.`, "up", 3 + big);
     }
-    if (o && o[0] > 0 && gap <= 12) {
+    if (o && o[0] > 0 && gap2 <= 12) {
       const j = r.last / o[0] - 1;
-      if (Math.abs(j) >= 0.015) add(`j${j > 0 ? "+" : "-"}:${r.s}:${Math.floor(min / 30)}`, r.s, "jump", `${r.s} ${j > 0 ? "\u067E\u0631\u06CC\u062F" : "\u0627\u0641\u062A\u0627\u062F"}: ${p(j)} \u062F\u0631 ${f2(Math.max(1, Math.round(gap)))} \u062F\u0642\u06CC\u0642\u0647`, `\u0627\u0632 ${f2(o[0])} \u0628\u0647 ${f2(r.last)}.`, j > 0 ? "up" : "dn", 1.5 + big + Math.abs(j) * 40);
+      if (Math.abs(j) >= 0.015) add(`j${j > 0 ? "+" : "-"}:${r.s}:${Math.floor(min / 30)}`, r.s, "jump", `${r.s} ${j > 0 ? "\u067E\u0631\u06CC\u062F" : "\u0627\u0641\u062A\u0627\u062F"}: ${p(j)} \u062F\u0631 ${f2(Math.max(1, Math.round(gap2)))} \u062F\u0642\u06CC\u0642\u0647`, `\u0627\u0632 ${f2(o[0])} \u0628\u0647 ${f2(r.last)}.`, j > 0 ? "up" : "dn", 1.5 + big + Math.abs(j) * 40);
     }
     if (b && min >= 550) {
       const x = r.value / (b * k);
@@ -156,11 +156,114 @@ function events(R, base, mine, was, day, min) {
   return { snap: { day, min, q, m }, out: out.sort((a, b) => b.w - a.w) };
 }
 
+// src/engine/calendar.ts
+var DAY = 864e5;
+var at = (d) => Date.parse(d + "T00:00:00Z");
+var iso = (t) => new Date(t).toISOString().slice(0, 10);
+var addDays = (d, n) => iso(at(d) + n * DAY);
+var gap = (a, b) => Math.round((at(b) - at(a)) / DAY);
+var dow = (d) => new Date(at(d)).getUTCDay();
+var MONTHS = ["\u0641\u0631\u0648\u0631\u062F\u06CC\u0646", "\u0627\u0631\u062F\u06CC\u0628\u0647\u0634\u062A", "\u062E\u0631\u062F\u0627\u062F", "\u062A\u06CC\u0631", "\u0645\u0631\u062F\u0627\u062F", "\u0634\u0647\u0631\u06CC\u0648\u0631", "\u0645\u0647\u0631", "\u0622\u0628\u0627\u0646", "\u0622\u0630\u0631", "\u062F\u06CC", "\u0628\u0647\u0645\u0646", "\u0627\u0633\u0641\u0646\u062F"];
+var WEEK = ["\u0634\u0646\u0628\u0647", "\u06CC\u06A9\u0634\u0646\u0628\u0647", "\u062F\u0648\u0634\u0646\u0628\u0647", "\u0633\u0647\u200C\u0634\u0646\u0628\u0647", "\u0686\u0647\u0627\u0631\u0634\u0646\u0628\u0647", "\u067E\u0646\u062C\u0634\u0646\u0628\u0647", "\u062C\u0645\u0639\u0647"];
+var weekday = (d) => WEEK[(dow(d) + 1) % 7];
+var div = (a, b) => Math.floor(a / b);
+function toJ(d) {
+  const [y0, m0, d0] = d.split("-").map(Number), G = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334], y2 = m0 > 2 ? y0 + 1 : y0;
+  let n = 355666 + 365 * y0 + div(y2 + 3, 4) - div(y2 + 99, 100) + div(y2 + 399, 400) + d0 + G[m0 - 1], jy = -1595 + 33 * div(n, 12053);
+  n %= 12053;
+  jy += 4 * div(n, 1461);
+  n %= 1461;
+  if (n > 365) {
+    jy += div(n - 1, 365);
+    n = (n - 1) % 365;
+  }
+  return n < 186 ? [jy, 1 + div(n, 31), 1 + n % 31] : [jy, 7 + div(n - 186, 30), 1 + (n - 186) % 30];
+}
+function fromJ(y, m, d) {
+  let g = addDays(`${y + 621}-03-20`, (m <= 7 ? (m - 1) * 31 : (m - 7) * 30 + 186) + d - 1);
+  for (let k = -1; k < 3; k++) {
+    const x = addDays(g, k), j = toJ(x);
+    if (j[0] === y && j[1] === m && j[2] === d) return x;
+  }
+  throw new Error("\u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC \u0646\u0627\u0645\u0639\u062A\u0628\u0631");
+}
+var faDate = (d) => {
+  const [, m, x] = toJ(d);
+  return `${weekday(d)} ${x.toLocaleString("fa-IR")} ${MONTHS[m - 1]}`;
+};
+var SOLAR = [[1, 1, "\u0646\u0648\u0631\u0648\u0632"], [1, 2, "\u0646\u0648\u0631\u0648\u0632"], [1, 3, "\u0646\u0648\u0631\u0648\u0632"], [1, 4, "\u0646\u0648\u0631\u0648\u0632"], [1, 12, "\u0631\u0648\u0632 \u062C\u0645\u0647\u0648\u0631\u06CC \u0627\u0633\u0644\u0627\u0645\u06CC"], [1, 13, "\u0631\u0648\u0632 \u0637\u0628\u06CC\u0639\u062A"], [3, 14, "\u0631\u062D\u0644\u062A \u0627\u0645\u0627\u0645 \u062E\u0645\u06CC\u0646\u06CC"], [3, 15, "\u0642\u06CC\u0627\u0645 \u06F1\u06F5 \u062E\u0631\u062F\u0627\u062F"], [11, 22, "\u067E\u06CC\u0631\u0648\u0632\u06CC \u0627\u0646\u0642\u0644\u0627\u0628"], [12, 29, "\u0645\u0644\u06CC \u0634\u062F\u0646 \u0635\u0646\u0639\u062A \u0646\u0641\u062A"]];
+var LUNAR = [[1, 9, "\u062A\u0627\u0633\u0648\u0639\u0627"], [1, 10, "\u0639\u0627\u0634\u0648\u0631\u0627"], [2, 20, "\u0627\u0631\u0628\u0639\u06CC\u0646"], [2, 28, "\u0631\u062D\u0644\u062A \u067E\u06CC\u0627\u0645\u0628\u0631 \u0648 \u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u062D\u0633\u0646 (\u0639)"], [2, 30, "\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0631\u0636\u0627 (\u0639)"], [3, 8, "\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u062D\u0633\u0646 \u0639\u0633\u06A9\u0631\u06CC (\u0639)"], [3, 17, "\u0645\u06CC\u0644\u0627\u062F \u067E\u06CC\u0627\u0645\u0628\u0631 \u0648 \u0627\u0645\u0627\u0645 \u0635\u0627\u062F\u0642 (\u0639)"], [6, 3, "\u0634\u0647\u0627\u062F\u062A \u062D\u0636\u0631\u062A \u0632\u0647\u0631\u0627 (\u0633)"], [7, 13, "\u0648\u0644\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0639\u0644\u06CC (\u0639) \u0648 \u0631\u0648\u0632 \u067E\u062F\u0631"], [7, 27, "\u0645\u0628\u0639\u062B"], [8, 15, "\u0646\u06CC\u0645\u0647 \u0634\u0639\u0628\u0627\u0646"], [9, 21, "\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0639\u0644\u06CC (\u0639)"], [10, 1, "\u0639\u06CC\u062F \u0641\u0637\u0631"], [10, 2, "\u062A\u0639\u0637\u06CC\u0644\u06CC \u0639\u06CC\u062F \u0641\u0637\u0631"], [10, 25, "\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0635\u0627\u062F\u0642 (\u0639)"], [12, 10, "\u0639\u06CC\u062F \u0642\u0631\u0628\u0627\u0646"], [12, 18, "\u0639\u06CC\u062F \u063A\u062F\u06CC\u0631"]];
+var N = (k) => LUNAR.find((x) => x[2].includes(k))[2];
+var FIX = {
+  1405: [[1, 25, N("\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0635\u0627\u062F\u0642")], [3, 6, "\u0639\u06CC\u062F \u0642\u0631\u0628\u0627\u0646"], [3, 14, "\u0639\u06CC\u062F \u063A\u062F\u06CC\u0631 \u0648 \u0631\u062D\u0644\u062A \u0627\u0645\u0627\u0645 \u062E\u0645\u06CC\u0646\u06CC"], [4, 3, "\u062A\u0627\u0633\u0648\u0639\u0627"], [4, 4, "\u0639\u0627\u0634\u0648\u0631\u0627"], [5, 13, "\u0627\u0631\u0628\u0639\u06CC\u0646"], [5, 21, N("\u0631\u062D\u0644\u062A \u067E\u06CC\u0627\u0645\u0628\u0631")], [5, 22, N("\u0627\u0645\u0627\u0645 \u0631\u0636\u0627")], [5, 30, N("\u0639\u0633\u06A9\u0631\u06CC")], [6, 8, N("\u0645\u06CC\u0644\u0627\u062F")], [8, 22, N("\u0632\u0647\u0631\u0627")], [10, 2, N("\u0648\u0644\u0627\u062F\u062A")], [10, 16, "\u0645\u0628\u0639\u062B"], [11, 4, "\u0646\u06CC\u0645\u0647 \u0634\u0639\u0628\u0627\u0646"], [12, 9, N("\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0639\u0644\u06CC")], [12, 19, "\u0639\u06CC\u062F \u0641\u0637\u0631"], [12, 20, "\u062A\u0639\u0637\u06CC\u0644\u06CC \u0639\u06CC\u062F \u0641\u0637\u0631"]],
+  1406: [[1, 14, N("\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0635\u0627\u062F\u0642")], [2, 27, "\u0639\u06CC\u062F \u0642\u0631\u0628\u0627\u0646"], [3, 4, "\u0639\u06CC\u062F \u063A\u062F\u06CC\u0631"], [3, 24, "\u062A\u0627\u0633\u0648\u0639\u0627"], [3, 25, "\u0639\u0627\u0634\u0648\u0631\u0627"], [5, 3, "\u0627\u0631\u0628\u0639\u06CC\u0646"], [5, 11, N("\u0631\u062D\u0644\u062A \u067E\u06CC\u0627\u0645\u0628\u0631")], [5, 12, N("\u0627\u0645\u0627\u0645 \u0631\u0636\u0627")], [5, 20, N("\u0639\u0633\u06A9\u0631\u06CC")], [5, 29, N("\u0645\u06CC\u0644\u0627\u062F")], [8, 11, N("\u0632\u0647\u0631\u0627")], [9, 21, N("\u0648\u0644\u0627\u062F\u062A")], [10, 5, "\u0645\u0628\u0639\u062B"], [10, 23, "\u0646\u06CC\u0645\u0647 \u0634\u0639\u0628\u0627\u0646"], [11, 28, N("\u0634\u0647\u0627\u062F\u062A \u0627\u0645\u0627\u0645 \u0639\u0644\u06CC")], [12, 8, "\u0639\u06CC\u062F \u0641\u0637\u0631"], [12, 9, "\u062A\u0639\u0637\u06CC\u0644\u06CC \u0639\u06CC\u062F \u0641\u0637\u0631"]]
+};
+var fmt = null;
+var hijri = (d) => {
+  fmt ??= new Intl.DateTimeFormat("en-u-ca-islamic-umalqura-nu-latn", { timeZone: "UTC", month: "numeric", day: "numeric" });
+  const p2 = Object.fromEntries(fmt.formatToParts(at(d) - DAY).map((x) => [x.type, +x.value]));
+  return [p2.month, p2.day];
+};
+var years = /* @__PURE__ */ new Map();
+function yearOff(y, calc = false) {
+  const c = calc ? void 0 : years.get(y);
+  if (c) return c;
+  const M = /* @__PURE__ */ new Map(), put = (d, name, kind) => {
+    const o = M.get(d);
+    M.set(d, { kind: o?.kind === "official" ? "official" : kind, name: o && !name.includes(o.name) ? `${o.name}\u060C ${name}` : name });
+  };
+  for (const [m, d, n] of SOLAR) put(fromJ(y, m, d), n, "official");
+  if (FIX[y] && !calc) for (const [m, d, n] of FIX[y]) put(fromJ(y, m, d), n, "official");
+  else {
+    const a = fromJ(y, 1, 1), n = gap(a, fromJ(y + 1, 1, 1));
+    for (let i = 0; i < n; i++) {
+      const d = addDays(a, i), [m, x] = hijri(d);
+      for (const [lm, ld, name] of LUNAR) if (lm === m && (ld === x || ld === 30 && x === 29 && hijri(addDays(d, 1))[1] === 1)) put(d, name, "likely");
+    }
+  }
+  if (!calc) years.set(y, M);
+  return M;
+}
+var marks = /* @__PURE__ */ new Map();
+var RANK = (m) => m.src === "manual" ? 4 : m.src === "board" && !m.off ? 3 : m.src === "tsetmc" ? 2 : 1;
+function setMarks(L) {
+  marks = /* @__PURE__ */ new Map();
+  for (const m of L) {
+    const o = marks.get(m.day);
+    if (!o || RANK(m) >= RANK(o)) marks.set(m.day, m);
+  }
+}
+var KNOWN = { "2026-12-22": "\u062A\u0639\u0637\u06CC\u0644\u06CC \u0633\u0631\u0627\u0633\u0631\u06CC \u0628\u0627 \u0645\u0635\u0648\u0628\u0647 \u062F\u0648\u0644\u062A" };
+function offInfo(d) {
+  const m = marks.get(d);
+  if (KNOWN[d] && m?.src !== "manual") return { kind: "sudden", name: KNOWN[d] };
+  if (m) return m.off ? { kind: m.src === "manual" ? "manual" : "sudden", name: m.text } : null;
+  const h = yearOff(toJ(d)[0]).get(d);
+  if (h && h.kind === "official") return h;
+  const w = dow(d);
+  if (w === 4 || w === 5) return h ? h : { kind: "weekend", name: "\u0622\u062E\u0631 \u0647\u0641\u062A\u0647" };
+  return h ?? null;
+}
+var isOff = (d) => offInfo(d) !== null;
+var nextWork = (d) => {
+  let x = addDays(d, 1), k = 0;
+  while (isOff(x) && k++ < 200) x = addDays(x, 1);
+  return x;
+};
+var prevWork = (d, n = 1) => {
+  let x = d, k = 0;
+  while (n > 0 && k++ < 400) {
+    x = addDays(x, -1);
+    if (!isOff(x)) n--;
+  }
+  return x;
+};
+
 // watch/core.ts
 var empty = () => ({ plan: null, day: "", sent: [], morning: false, calls: 0 });
 var norm = (t) => String(t ?? "").replace(/[يى]/g, "\u06CC").replace(/ك/g, "\u06A9").split(/\s+/).filter(Boolean).join(" ");
 async function tick(st, input, now2, prices, max = 90) {
-  const t = tehran(now2), s = st.day === t.day ? { ...st, sent: [...st.sent], seen: [...st.seen ?? []] } : { ...empty(), plan: st.plan, day: t.day }, out = [];
+  const t = tehran(now2), s = st.day === t.day ? { ...st, sent: [...st.sent], seen: [...st.seen ?? []] } : { ...empty(), plan: st.plan, day: t.day, told: st.told }, out = [];
   if (input === "test") return { st: s, out: [{ title: "\u067E\u0627\u0631\u0633\u06CC\u0633 \u0648\u0635\u0644 \u0634\u062F", body: "\u0627\u0632 \u0627\u06CC\u0646 \u0628\u0647 \u0628\u0639\u062F \u0628\u0631\u0646\u0627\u0645\u0647 \u0635\u0628\u062D \u0648 \u0647\u0634\u062F\u0627\u0631\u0647\u0627 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0645\u06CC\u200C\u0622\u06CC\u062F.", tag: "test", urgent: false }] };
   if (input) {
     const old = new Map((s.plan?.levels ?? []).map((l) => [l.id, l]));
@@ -170,23 +273,33 @@ async function tick(st, input, now2, prices, max = 90) {
     });
     s.plan = input;
   }
-  if (t.dow === 4 || t.dow === 5) return { st: s, out };
+  setMarks((s.plan?.off ?? []).map((x) => ({ ...x, src: "manual" })));
+  const once2 = (k, m) => {
+    if (s.told?.includes(k)) return;
+    s.told = [...s.told ?? [], k].slice(-120);
+    out.push(m);
+  };
+  const tm = addDays(t.day, 1), ot = offInfo(tm);
+  if (!isOff(t.day) && ot && ot.kind !== "weekend" && t.min >= 750) once2("off:" + tm, { title: `\u0641\u0631\u062F\u0627 \u0628\u0648\u0631\u0633 \u062A\u0639\u0637\u06CC\u0644 \u0627\u0633\u062A: ${ot.name}`, body: `\u0628\u0627\u0632\u0627\u0631 ${faDate(nextWork(t.day))} \u0628\u0627\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F.`, tag: "off", urgent: false });
+  if (t.min >= 495) {
+    for (const d of s.plan?.due ?? []) if ((isOff(d.day) ? prevWork(d.day) : d.day) <= t.day && d.day >= t.day) once2(`due:${d.id}:${d.day}`, { title: d.title, body: d.body, tag: "due:" + d.id, urgent: d.urgent });
+  }
+  if (isOff(t.day)) return { st: s, out };
   const P = s.plan?.day === t.day ? s.plan : null;
   if (!s.morning && t.min >= 495 && t.min < 600) {
     s.morning = true;
     out.push(P ? { title: P.title, body: P.body, tag: "plan", urgent: false } : { title: "\u0628\u0631\u0646\u0627\u0645\u0647 \u0627\u0645\u0631\u0648\u0632 \u0622\u0645\u0627\u062F\u0647 \u0633\u0627\u062E\u062A \u0627\u0633\u062A", body: "\u0627\u067E \u0631\u0627 \u0628\u0627\u0632 \u06A9\u0646 \u062A\u0627 \u0628\u0627 \u0622\u062E\u0631\u06CC\u0646 \u0642\u06CC\u0645\u062A\u200C\u0647\u0627 \u0633\u0627\u062E\u062A\u0647 \u0634\u0648\u062F. \u062D\u062F\u0648\u062F \u06CC\u06A9 \u062F\u0642\u06CC\u0642\u0647 \u0637\u0648\u0644 \u0645\u06CC\u200C\u06A9\u0634\u062F.", tag: "plan", urgent: false });
   }
-  if (t.min >= 495) {
-    for (const d of s.plan?.due ?? []) if (d.day === t.day && !s.seen?.includes("due:" + d.id)) {
-      (s.seen ??= []).push("due:" + d.id);
-      out.push({ title: d.title, body: d.body, tag: "due:" + d.id, urgent: d.urgent });
-    }
-  }
   const L = P ? P.levels : (s.plan?.levels ?? []).filter((l) => l.id.startsWith("pos:")), live = L.filter((l) => t.min >= l.from && t.min <= l.till);
   const eye = !!s.plan?.base && t.min >= 545 && t.min <= 750;
   if (prices && (live.length || eye) && s.calls < max) {
     s.calls++;
-    const B2 = await prices(), q = B2 instanceof Map ? B2 : B2.px, sent = new Set(s.sent), E2 = [];
+    const B2 = await prices(), q = B2 instanceof Map ? B2 : B2.px;
+    if (!(B2 instanceof Map) && B2.rows.length > 300 && t.min >= 565 && t.min <= 750 && !B2.rows.some((r) => r.value > 0)) {
+      once2("shut:" + t.day, { title: "\u0627\u0645\u0631\u0648\u0632 \u0628\u0648\u0631\u0633 \u0645\u0639\u0627\u0645\u0644\u0647 \u0646\u062F\u0627\u0631\u062F", body: `\u062A\u0627 \u0627\u06CC\u0646 \u0633\u0627\u0639\u062A \u0647\u06CC\u0686 \u0646\u0645\u0627\u062F\u06CC \u0645\u0639\u0627\u0645\u0644\u0647 \u0646\u0634\u062F\u0647. \u062A\u0627 \u0631\u0648\u0634\u0646 \u0634\u062F\u0646 \u0648\u0636\u0639\u06CC\u062A\u060C \u0647\u0634\u062F\u0627\u0631 \u0642\u06CC\u0645\u062A \u0646\u0645\u06CC\u200C\u0641\u0631\u0633\u062A\u0645.`, tag: "off", urgent: true });
+      return { st: s, out };
+    }
+    const sent = new Set(s.sent), E2 = [];
     for (const l of live) {
       const p2 = q.get(norm(l.s));
       if (p2) E2.push(...fresh(check(l, p2, t.min), sent));
@@ -219,10 +332,10 @@ async function brs(key) {
     const r = await fetch(`https://Api.BrsApi.ir/Tsetmc/AllSymbols.php?key=${encodeURIComponent(key)}`, { signal: c.signal });
     if (!r.ok) throw new Error("brs " + r.status);
     const j = await r.json(), rows = Array.isArray(j) ? j : j.data ?? [];
-    const N = (v) => Number(v) || 0, Z = (v) => Number(v) || null;
-    return { px: new Map(rows.map((x) => [norm(x.l18), N(x.pl) || N(x.pc)])), rows: rows.filter((x) => N(x.py) > 0).map((x) => {
-      const last = N(x.pl) || N(x.pc), c2 = N(x.Buy_CountI) + N(x.Sell_CountI) > 0;
-      return { s: norm(x.l18), last, prev: N(x.py), value: N(x.tval), max: Z(x.tmax), min: Z(x.tmin), bid: Z(x.pd1), ask: Z(x.po1), rb: c2 ? N(x.Buy_I_Volume) * last : null, rs: c2 ? N(x.Sell_I_Volume) * last : null, nb: c2 ? N(x.Buy_CountI) : null, ns: c2 ? N(x.Sell_CountI) : null, stock: true };
+    const N2 = (v) => Number(v) || 0, Z = (v) => Number(v) || null;
+    return { px: new Map(rows.map((x) => [norm(x.l18), N2(x.pl) || N2(x.pc)])), rows: rows.filter((x) => N2(x.py) > 0).map((x) => {
+      const last = N2(x.pl) || N2(x.pc), c2 = N2(x.Buy_CountI) + N2(x.Sell_CountI) > 0;
+      return { s: norm(x.l18), last, prev: N2(x.py), value: N2(x.tval), max: Z(x.tmax), min: Z(x.tmin), bid: Z(x.pd1), ask: Z(x.po1), rb: c2 ? N2(x.Buy_I_Volume) * last : null, rs: c2 ? N2(x.Sell_I_Volume) * last : null, nb: c2 ? N2(x.Buy_CountI) : null, ns: c2 ? N2(x.Sell_CountI) : null, stock: true };
     }) };
   } finally {
     clearTimeout(t);

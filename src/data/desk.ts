@@ -15,7 +15,7 @@ import { HopOut, hopMoves } from "../engine/hop";
 import { Done, Item as PItem, Plan, Rec, fundTurns, makePlan, outcome, planDay, regime, toSync } from "../engine/plan";
 import { TRUST } from "../engine/allocate";
 import { DeskOut, Idea, Tilt, runDesk } from "../engine/optdesk"; import { trendOf } from "../engine/sim"; import { Flow, Liq, flow, tradable } from "../engine/liquid"; import { Smart, smart } from "../engine/levels"; import { Verdict, optVerdict, stockVerdict } from "../engine/verdict"; import { Goal, goalSim } from "../engine/goal"; import type { ExitOut } from "../engine/exits"; import { clip } from "../engine/math"; import { daily, ideaItem } from "../engine/plan";
-import { cloud, sync } from "./cloud";
+import { cloud, sync } from "./cloud"; import { breaks, faDate, isOff } from "../engine/calendar";
 import { FLine, Fill, apply, levelsNow, linesOf, realized, undo } from "../engine/fills";
 import { Stocks, pickUniverse, screen } from "../engine/stocks";
 import { overlay, scan } from "../engine/strategies";
@@ -239,6 +239,8 @@ async function makeToday(): Promise<Plan> {
   const p = makePlan({ day: planDay(day.day, day.min), at: Date.now(), regime: reg, equity: mv.own ? h.total : z.equity, risk: z.risk, cash: h.cash, total: h.total, own: mv.own, move: mv.move, moveEv: mv.d.league.status, hist, cls, ins: (x) => rows.get(x)?.ins, positions: pos_.map((r) => ({ id: r.id, symbol: r.symbol, kind: r.kind, side: r.side, qty: r.qty, price: r.price, current: r.current, stop: r.stop, target: r.target })), gold: mine.some((x) => cls(x) === "gold") ? switches(g.rows, g.phi, mine.filter((x) => cls(x) === "gold")) : [], goldEv: bt?.ready ? bt.status : "none", hop: H, hopMoves: H ? hopMoves(fh, mine.filter((x) => cls(x) === "fixed"), z.fee) : [], turns: fl ? fundTurns(eqf, fl.picks, (x) => rows.get(x)?.last ?? null, fl.metas[0].excess, TRUST[fl.status], HORIZON[z.horizon].days, turnCost(), fl.status) : [], ideas, stratEv: ot?.status ?? "none", smart: (x, ref) => (hist[x] ? smart(hist[x], ref, daily(hist[x]), rr) : null), price: (x) => rows.get(x)?.last ?? null, notes });
   if (!od) notes.push("زنجیره آپشن این بار نرسید؛ بازسازی را بزن."); else if (!ideas.length) notes.push(`از ${od.tried.toLocaleString("fa-IR")} ترکیب آپشن، امروز هیچ‌کدام هم سود انتظاری مثبت و هم خروج مطمئن نداشت. نزدیک‌ترین‌ها در تب آپشن هستند.`); if (mv.own && need > h.cash) notes.push(`برای آپشن‌ها ${Math.round(need - Math.max(0, h.cash)).toLocaleString("fa-IR")} ریال بیشتر از نقد فعلی لازم است؛ از درآمد ثابت آزاد کن یا فقط بخشی را بخر.`); if (od?.closed && ideas.length) notes.push("قیمت آپشن‌ها از آخرین جلسه است؛ صبح قبل از خرید، قیمت را با سقف نوشته‌شده مقایسه کن.");
   for (const q of mv.dropped.slice(0, 4)) notes.push(`${q.symbol} کنار گذاشته شد: ${q.why}.`);
+  // وقفه بلند پیش رو: خروج ممکن نیست و ارزش زمانی آپشن خریده‌شده می‌سوزد
+  const br = breaks(p.day, 9).find((b) => b.days >= 4); if (br) notes.unshift(`بازار از ${faDate(br.from)} تا ${faDate(br.to)}، ${br.days.toLocaleString("fa-IR")} روز، بسته است${br.names.length ? ` (${br.names.join("، ")})` : ""}. آخرین فرصت معامله ${faDate(br.last)} است؛ آپشن خریده‌شده در این مدت ارزش زمانی از دست می‌دهد.`);
   p.notes = notes;
   for (const i of p.items) { if (i.idea) { i.v = optVerdict(i.idea, ot?.status ?? "none"); i.why = i.v.sum; continue; } if (i.kind === "fixed") continue; const x = mv.vets.get(i.symbol) ?? (await vet(i.symbol, i.value, hist[i.symbol]).catch(() => null)); if (x) { i.liq = x.liq; i.flow = x.flow; if (i.act === "buy") i.v = stockVerdict({ symbol: i.symbol, trend: hist[i.symbol] ? trendOf(hist[i.symbol], rr) : 0, pros: [i.why], liq: x.liq, flow: x.flow, lv: i.smart ?? null, ev: i.ev }); } }
   await kvSet("plan:cur", { stamp: planStamp(), plan: p } satisfies Saved);
@@ -251,7 +253,7 @@ export async function planRecord(): Promise<Done[]> { const R = (await kvGet<Rec
 // ---------- پایش زنده داخل اپ ----------
 export const watch = { at: 0, count: 0, error: false };
 export async function watchTick(): Promise<Ev[]> {
-  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (!c || [4, 5].includes(t.dow)) return []; const L = now(c.plan).levels.filter((l) => t.min >= l.from && t.min <= l.till && (c.plan.day === t.day || l.id.startsWith("pos:"))); watch.count = L.length; if (!L.length) return [];
+  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (!c || isOff(t.day)) return []; const L = now(c.plan).levels.filter((l) => t.min >= l.from && t.min <= l.till && (c.plan.day === t.day || l.id.startsWith("pos:"))); watch.count = L.length; if (!L.length) return [];
   let q: Map<string, number>; try { q = await M.quotes(L.map((l) => ({ s: l.s, ins: l.ins }))); watch.at = Date.now(); watch.error = false; } catch { watch.error = true; return []; }
   const S = lsGet<{ d: string; k: string[] }>("sent", { d: "", k: [] }), sent = new Set(S.d === t.day ? S.k : []), out = L.flatMap((l) => fresh(check(l, q.get(l.s) ?? 0, t.min), sent)); if (out.length) { lsSet("sent", { d: t.day, k: [...sent] });
     // اگر پایش ابری وصل است اعلان گوشی را همان می‌فرستد؛ اینجا فقط داخل اپ نشان می‌دهیم تا دوبار نیاید

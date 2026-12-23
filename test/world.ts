@@ -1,3 +1,5 @@
 import { Assets, rng } from "../src/engine/allocate";
 const nrm = (u: () => number) => Math.sqrt(-2 * Math.log(u() || 1e-9)) * Math.cos(2 * Math.PI * u()), day = (i: number) => new Date(Date.UTC(2016, 0, 1) + i * 864e5).toISOString().slice(0, 10);
 export function world(n: number, seed: number, persist: number): Assets { const u = rng(seed); let mg = 0, me = 0; const a = { d: [], gold: [], eq: [], fix: [], brd: [] } as any; for (let i = 0; i < n; i++) { if (i % 120 === 0) { mg = persist * nrm(u); me = persist * nrm(u); } a.d.push(day(i)); a.gold.push(0.001 + mg + 0.012 * nrm(u)); a.eq.push(0.001 + me + 0.013 * nrm(u)); a.fix.push(0.001); a.brd.push(0.004 * nrm(u)); } return a; }
+const day24 = (i: number) => new Date(Date.UTC(2024, 0, 1) + i * 864e5).toISOString().slice(0, 10);
+export const series = (seed: number, sd = 0.02, mu = 0.0012, n = 500, p0 = 10000) => { const u = rng(seed); let p = p0; return { d: Array.from({ length: n }, (_, i) => day24(i)), v: Array.from({ length: n }, () => (p *= Math.exp(mu + sd * nrm(u)))) }; };

@@ -2,10 +2,10 @@
 // هیچ نماد، مبلغ یا کلیدی چاپ نمی‌شود؛ گزارش اجراهای مخزن عمومی را همه می‌بینند.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Link, open_, seal, send, un64 } from "../src/data/webpush";
-import { State, empty, norm, tick } from "./core";
+import { Board, State, empty, norm, tick } from "./core";
 import type { Sync } from "../src/engine/alerts";
 const F = ".state/state.bin", raw = process.env.PARSIS_LINK ?? "", data = process.env.PARSIS_DATA ?? "";
-async function brs(key: string) { const c = new AbortController(), t = setTimeout(() => c.abort(), 40000); try { const r = await fetch(`https://Api.BrsApi.ir/Tsetmc/AllSymbols.php?key=${encodeURIComponent(key)}`, { signal: c.signal }); if (!r.ok) throw new Error("brs " + r.status); const j: any = await r.json(), rows = (Array.isArray(j) ? j : j.data ?? []) as any[]; return new Map(rows.map((x) => [norm(x.l18), Number(x.pl) || Number(x.pc) || 0] as [string, number])); } finally { clearTimeout(t); } }
+async function brs(key: string): Promise<Board> { const c = new AbortController(), t = setTimeout(() => c.abort(), 40000); try { const r = await fetch(`https://Api.BrsApi.ir/Tsetmc/AllSymbols.php?key=${encodeURIComponent(key)}`, { signal: c.signal }); if (!r.ok) throw new Error("brs " + r.status); const j: any = await r.json(), rows = (Array.isArray(j) ? j : j.data ?? []) as any[]; const N = (v: unknown) => Number(v) || 0, Z = (v: unknown) => Number(v) || null; return { px: new Map(rows.map((x) => [norm(x.l18), N(x.pl) || N(x.pc)] as [string, number])), rows: rows.filter((x) => N(x.py) > 0).map((x) => { const last = N(x.pl) || N(x.pc), c = N(x.Buy_CountI) + N(x.Sell_CountI) > 0; return { s: norm(x.l18), last, prev: N(x.py), value: N(x.tval), max: Z(x.tmax), min: Z(x.tmin), bid: Z(x.pd1), ask: Z(x.po1), rb: c ? N(x.Buy_I_Volume) * last : null, rs: c ? N(x.Sell_I_Volume) * last : null, nb: c ? N(x.Buy_CountI) : null, ns: c ? N(x.Sell_CountI) : null, stock: true }; }) }; } finally { clearTimeout(t); } }
 async function once() {
   if (!raw) { console.log("not linked yet"); return; }
   const L = JSON.parse(new TextDecoder().decode(un64(raw))) as Link; if (process.env.PARSIS_TEST === "1") { const m = (await tick(empty(), "test", new Date(), null)).out[0], s = await send(L, m).catch((e) => { console.log("network " + String((e as any)?.cause?.code ?? "").slice(0, 20)); return 0; }); console.log(`test push status ${s}`); if (s < 200 || s >= 300) process.exitCode = 1; return; }

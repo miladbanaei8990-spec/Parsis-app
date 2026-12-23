@@ -20,8 +20,8 @@ var b64 = (u) => {
 };
 var un64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 var B = (u) => u;
-async function vapid(endpoint, app, pub, prv, now = Date.now()) {
-  const h = b64(E.encode(JSON.stringify({ typ: "JWT", alg: "ES256" }))), c = b64(E.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1e3) + 12 * 3600, sub: app }))), k = await S.importKey("jwk", { kty: prv.kty, crv: prv.crv, x: prv.x, y: prv.y, d: prv.d }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+async function vapid(endpoint, app, pub, prv, now2 = Date.now()) {
+  const h = b64(E.encode(JSON.stringify({ typ: "JWT", alg: "ES256" }))), c = b64(E.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now2 / 1e3) + 12 * 3600, sub: app }))), k = await S.importKey("jwk", { kty: prv.kty, crv: prv.crv, x: prv.x, y: prv.y, d: prv.d }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   return `vapid t=${h}.${c}.${b64(new Uint8Array(await S.sign({ name: "ECDSA", hash: "SHA-256" }, k, B(E.encode(`${h}.${c}`)))))}, k=${pub}`;
 }
 var hkdf = async (salt, ikm, info, n) => new Uint8Array(await S.deriveBits({ name: "HKDF", hash: "SHA-256", salt: B(salt), info: B(info) }, await S.importKey("raw", B(ikm), "HKDF", false, ["deriveBits"]), n * 8));
@@ -43,8 +43,8 @@ async function seal(o, key) {
   return b64(cat(iv, new Uint8Array(await S.encrypt({ name: "AES-GCM", iv: B(iv) }, await aes(key, "encrypt"), B(await gz(E.encode(JSON.stringify(o)), "c"))))));
 }
 async function open_(t, key) {
-  const u = un64(t), p = new Uint8Array(await S.decrypt({ name: "AES-GCM", iv: B(u.slice(0, 12)) }, await aes(key, "decrypt"), B(u.slice(12))));
-  return JSON.parse(new TextDecoder().decode(await gz(p, "d")));
+  const u = un64(t), p2 = new Uint8Array(await S.decrypt({ name: "AES-GCM", iv: B(u.slice(0, 12)) }, await aes(key, "decrypt"), B(u.slice(12))));
+  return JSON.parse(new TextDecoder().decode(await gz(p2, "d")));
 }
 
 // src/engine/alerts.ts
@@ -78,15 +78,89 @@ function fresh(E2, sent) {
   });
 }
 var tehran = (d = /* @__PURE__ */ new Date()) => {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value])), day = `${p.year}-${p.month}-${p.day}`;
-  return { day, min: +p.hour * 60 + +p.minute, dow: (/* @__PURE__ */ new Date(day + "T00:00:00Z")).getUTCDay() };
+  const p2 = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value])), day = `${p2.year}-${p2.month}-${p2.day}`;
+  return { day, min: +p2.hour * 60 + +p2.minute, dow: (/* @__PURE__ */ new Date(day + "T00:00:00Z")).getUTCDay() };
 };
+
+// src/engine/events.ts
+var f2 = (x, d = 0) => x.toLocaleString("fa-IR", { maximumFractionDigits: d });
+var p = (x) => `\u2066${x > 0 ? "+" : x < 0 ? "\u2212" : ""}${f2(Math.abs(x) * 100, 1)}\u066A\u2069`;
+var H = (x) => `${f2(x / 1e10, x >= 1e11 ? 0 : 1)} \u0645\u06CC\u0644\u06CC\u0627\u0631\u062F \u062A\u0648\u0645\u0627\u0646`;
+var qstate = (r) => r.max && r.bid && r.bid >= r.max && !r.ask ? 1 : r.min && r.ask && r.ask <= r.min && !r.bid ? -1 : 0;
+var frac = (min) => Math.min(1, Math.max(0.06, ((min - 540) / 210) ** 0.8 || 0.06));
+function now(R, base, min) {
+  const S2 = R.filter((r) => r.stock && r.value > 0 && base[r.s]), n = S2.length || 1;
+  let b = 0, s = 0, nb = 0, ns = 0, v = 0;
+  for (const r of S2) {
+    v += r.value;
+    if (r.rb !== null && r.rs !== null) {
+      b += r.rb;
+      s += r.rs;
+      nb += r.nb ?? 0;
+      ns += r.ns ?? 0;
+    }
+  }
+  return { min, n: S2.length, up: S2.filter((r) => r.last > r.prev).length / n, chg: S2.reduce((a, r) => a + r.last / r.prev - 1, 0) / n, bq: S2.filter((r) => qstate(r) > 0).length / n, sq: S2.filter((r) => qstate(r) < 0).length / n, val: v, net: b - s, pw: nb && ns && s ? b / nb / (s / ns) : 1 };
+}
+function events(R, base, mine, was, day, min) {
+  const P = was?.day === day ? was : null, out = [], M = now(R, base, min), q = {}, k = frac(min), gap = P ? min - P.min : 0, add = (key, s, kind, title, body, tone, w) => {
+    const m2 = !!s && mine.has(s);
+    out.push({ key, at: min, s, kind, title, body, tone, w: m2 ? w + 5 : w, mine: m2 });
+  };
+  for (const r of R) {
+    const b = base[r.s];
+    if (!b && !mine.has(r.s)) continue;
+    const st = qstate(r), o = P?.q[r.s];
+    q[r.s] = [r.last, r.value, st];
+    if (!(r.value > 0)) continue;
+    const ch = r.last / r.prev - 1, big = Math.min(2, Math.log10(Math.max(1, (b ?? 1e10) / 1e10)));
+    if (o && o[2] !== st) {
+      if (st === 1) add(`q+:${r.s}`, r.s, "queue", `${r.s} \u0635\u0641 \u062E\u0631\u06CC\u062F \u0634\u062F`, `\u0642\u06CC\u0645\u062A ${f2(r.last)}\u060C ${p(ch)}.`, "up", 2 + big);
+      else if (st === -1) add(`q-:${r.s}`, r.s, "queue", `${r.s} \u0635\u0641 \u0641\u0631\u0648\u0634 \u0634\u062F`, `\u0642\u06CC\u0645\u062A ${f2(r.last)}\u060C ${p(ch)}. \u062E\u0631\u0648\u062C \u0633\u062E\u062A \u0645\u06CC\u200C\u0634\u0648\u062F.`, "dn", 2.5 + big);
+      else if (o[2] === 1) add(`qx+:${r.s}`, r.s, "queue", `\u0635\u0641 \u062E\u0631\u06CC\u062F ${r.s} \u0631\u06CC\u062E\u062A`, `\u0642\u06CC\u0645\u062A ${f2(r.last)}\u060C ${p(ch)}. \u062E\u0631\u06CC\u062F\u0627\u0631\u0647\u0627 \u0639\u0642\u0628 \u0646\u0634\u0633\u062A\u0646\u062F.`, "dn", 3 + big);
+      else add(`qx-:${r.s}`, r.s, "queue", `\u0635\u0641 \u0641\u0631\u0648\u0634 ${r.s} \u062C\u0645\u0639 \u0634\u062F`, `\u0642\u06CC\u0645\u062A ${f2(r.last)}\u060C ${p(ch)}. \u067E\u0648\u0644 \u0648\u0627\u0631\u062F \u0634\u062F\u0647 \u0627\u0633\u062A.`, "up", 3 + big);
+    }
+    if (o && o[0] > 0 && gap <= 12) {
+      const j = r.last / o[0] - 1;
+      if (Math.abs(j) >= 0.015) add(`j${j > 0 ? "+" : "-"}:${r.s}:${Math.floor(min / 30)}`, r.s, "jump", `${r.s} ${j > 0 ? "\u067E\u0631\u06CC\u062F" : "\u0627\u0641\u062A\u0627\u062F"}: ${p(j)} \u062F\u0631 ${f2(Math.max(1, Math.round(gap)))} \u062F\u0642\u06CC\u0642\u0647`, `\u0627\u0632 ${f2(o[0])} \u0628\u0647 ${f2(r.last)}.`, j > 0 ? "up" : "dn", 1.5 + big + Math.abs(j) * 40);
+    }
+    if (b && min >= 550) {
+      const x = r.value / (b * k);
+      for (const L2 of [8, 5, 3]) if (x >= L2 && r.value > 0.35 * b) {
+        add(`v${L2}:${r.s}`, r.s, "volume", `\u062D\u062C\u0645 ${r.s} \u062D\u062F\u0648\u062F ${f2(x, 1)} \u0628\u0631\u0627\u0628\u0631 \u0645\u0639\u0645\u0648\u0644`, `${H(r.value)} \u062A\u0627 \u0627\u06CC\u0646 \u0633\u0627\u0639\u062A\u060C \u0642\u06CC\u0645\u062A ${p(ch)}.${Math.abs(ch) < 7e-3 ? " \u0642\u06CC\u0645\u062A \u062A\u06A9\u0627\u0646 \u0646\u062E\u0648\u0631\u062F\u0647\u061B \u06CC\u06A9 \u0637\u0631\u0641 \u062F\u0627\u0631\u062F \u0628\u06CC\u200C\u0635\u062F\u0627 \u062C\u0645\u0639 \u06CC\u0627 \u062E\u0627\u0644\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F." : ""}`, ch >= 0 ? "up" : "dn", 1 + L2 / 3 + big);
+        break;
+      }
+    }
+    if (b && r.rb !== null && r.rs !== null && r.nb && r.ns && min >= 555 && r.value > 0.2 * b) {
+      const net = (r.rb - r.rs) / r.value, pw = r.rs ? r.rb / r.nb / (r.rs / r.ns) : 1;
+      if (net > 0.25 && pw > 2) add(`m+:${r.s}`, r.s, "money", `\u0648\u0631\u0648\u062F \u067E\u0648\u0644 \u062F\u0631\u0634\u062A \u0628\u0647 ${r.s}`, `\u062E\u0627\u0644\u0635 \u062D\u0642\u06CC\u0642\u06CC ${H(r.rb - r.rs)}\u060C \u0642\u062F\u0631\u062A \u062E\u0631\u06CC\u062F\u0627\u0631 ${f2(pw, 1)}\u060C \u0642\u06CC\u0645\u062A ${p(ch)}.`, "up", 2 + big + Math.min(2, pw / 2));
+      else if (net < -0.25 && pw < 0.5) add(`m-:${r.s}`, r.s, "money", `\u062E\u0631\u0648\u062C \u067E\u0648\u0644 \u062F\u0631\u0634\u062A \u0627\u0632 ${r.s}`, `\u062E\u0627\u0644\u0635 \u062D\u0642\u06CC\u0642\u06CC ${H(r.rs - r.rb)} \u0645\u0646\u0641\u06CC\u060C \u0642\u062F\u0631\u062A \u062E\u0631\u06CC\u062F\u0627\u0631 ${f2(pw, 1)}\u060C \u0642\u06CC\u0645\u062A ${p(ch)}.`, "dn", 2 + big + Math.min(2, 1 / Math.max(0.2, pw) / 2));
+    }
+  }
+  const L = P?.m ?? [], old = [...L].reverse().find((x) => min - x.min >= 12 && min - x.min <= 45);
+  if (M.n >= 40 && old && old.n >= 40) {
+    const du = M.up - old.up, dsq = M.sq - old.sq, dn = (M.net - old.net) / Math.max(1, M.val - old.val), slot = Math.floor(min / 40);
+    if (du <= -0.18) add(`mk-:${slot}`, null, "market", "\u0628\u0627\u0632\u0627\u0631 \u0646\u0627\u06AF\u0647\u0627\u0646 \u0636\u0639\u06CC\u0641 \u0634\u062F", `\u0633\u0647\u0645\u200C\u0647\u0627\u06CC \u0645\u062B\u0628\u062A \u0627\u0632 ${f2(old.up * 100)}\u066A \u0628\u0647 ${f2(M.up * 100)}\u066A \u0631\u0633\u06CC\u062F\u0646\u062F.`, "dn", 9);
+    if (du >= 0.18) add(`mk+:${slot}`, null, "market", "\u0628\u0627\u0632\u0627\u0631 \u0646\u0627\u06AF\u0647\u0627\u0646 \u0642\u0648\u06CC \u0634\u062F", `\u0633\u0647\u0645\u200C\u0647\u0627\u06CC \u0645\u062B\u0628\u062A \u0627\u0632 ${f2(old.up * 100)}\u066A \u0628\u0647 ${f2(M.up * 100)}\u066A \u0631\u0633\u06CC\u062F\u0646\u062F.`, "up", 8);
+    if (dsq >= 0.08) add(`msq:${slot}`, null, "market", "\u0635\u0641\u200C\u0647\u0627\u06CC \u0641\u0631\u0648\u0634 \u0632\u06CC\u0627\u062F \u0645\u06CC\u200C\u0634\u0648\u0646\u062F", `\u0627\u0632 ${f2(old.sq * 100)}\u066A \u0628\u0647 ${f2(M.sq * 100)}\u066A \u0633\u0647\u0645\u200C\u0647\u0627. \u0627\u06AF\u0631 \u0642\u0635\u062F \u062E\u0631\u0648\u062C \u062F\u0627\u0631\u06CC\u060C \u062F\u06CC\u0631 \u0646\u06A9\u0646.`, "dn", 10);
+    if (dn < -0.12 && M.val > old.val * 1.05) add(`mf-:${slot}`, null, "market", "\u062E\u0631\u0648\u062C \u0633\u0646\u06AF\u06CC\u0646 \u067E\u0648\u0644 \u062D\u0642\u06CC\u0642\u06CC", `\u062F\u0631 ${f2(min - old.min)} \u062F\u0642\u06CC\u0642\u0647 ${H(old.net - M.net)} \u0627\u0632 \u0633\u0647\u0627\u0645 \u0628\u06CC\u0631\u0648\u0646 \u0631\u0641\u062A.`, "dn", 9);
+    if (dn > 0.12 && M.val > old.val * 1.05) add(`mf+:${slot}`, null, "market", "\u0648\u0631\u0648\u062F \u0633\u0646\u06AF\u06CC\u0646 \u067E\u0648\u0644 \u062D\u0642\u06CC\u0642\u06CC", `\u062F\u0631 ${f2(min - old.min)} \u062F\u0642\u06CC\u0642\u0647 ${H(M.net - old.net)} \u0648\u0627\u0631\u062F \u0633\u0647\u0627\u0645 \u0634\u062F.`, "up", 8);
+  }
+  const avg = Object.values(base).reduce((a, b) => a + b, 0) * k;
+  if (M.n >= 40 && avg && min >= 570) {
+    const x = R.reduce((a, r) => a + (r.stock && base[r.s] ? r.value : 0), 0) / avg;
+    if (x > 1.7) add("mv", null, "market", `\u0627\u0631\u0632\u0634 \u0645\u0639\u0627\u0645\u0644\u0627\u062A \u0628\u0627\u0632\u0627\u0631 ${f2(x, 1)} \u0628\u0631\u0627\u0628\u0631 \u0645\u0639\u0645\u0648\u0644`, Math.abs(M.chg) < 4e-3 ? "\u0648\u0644\u06CC \u0642\u06CC\u0645\u062A\u200C\u0647\u0627 \u062A\u06A9\u0627\u0646 \u0646\u0645\u06CC\u200C\u062E\u0648\u0631\u0646\u062F\u061B \u062C\u0627\u0628\u0647\u200C\u062C\u0627\u06CC\u06CC \u0645\u0634\u06A9\u0648\u06A9 \u0627\u0633\u062A." : `\u0645\u06CC\u0627\u0646\u06AF\u06CC\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u0633\u0647\u0645\u200C\u0647\u0627 ${p(M.chg)}.`, M.chg < 4e-3 ? "dn" : "up", 7);
+  }
+  if (M.n >= 40 && M.sq > 0.3) add("msq30", null, "market", "\u0628\u06CC\u0634 \u0627\u0632 \u06F3\u06F0\u066A \u0633\u0647\u0645\u200C\u0647\u0627 \u0635\u0641 \u0641\u0631\u0648\u0634\u200C\u0627\u0646\u062F", "\u0628\u0627\u0632\u0627\u0631 \u062F\u0631 \u062D\u0627\u0644 \u0642\u0641\u0644 \u0634\u062F\u0646 \u0627\u0633\u062A.", "dn", 11);
+  const m = L.length && min - L[L.length - 1].min < 4 ? L : [...L, M].slice(-60);
+  return { snap: { day, min, q, m }, out: out.sort((a, b) => b.w - a.w) };
+}
 
 // watch/core.ts
 var empty = () => ({ plan: null, day: "", sent: [], morning: false, calls: 0 });
 var norm = (t) => String(t ?? "").replace(/[يى]/g, "\u06CC").replace(/ك/g, "\u06A9").split(/\s+/).filter(Boolean).join(" ");
-async function tick(st, input, now, prices, max = 90) {
-  const t = tehran(now), s = st.day === t.day ? { ...st, sent: [...st.sent] } : { ...empty(), plan: st.plan, day: t.day }, out = [];
+async function tick(st, input, now2, prices, max = 90) {
+  const t = tehran(now2), s = st.day === t.day ? { ...st, sent: [...st.sent], seen: [...st.seen ?? []] } : { ...empty(), plan: st.plan, day: t.day }, out = [];
   if (input === "test") return { st: s, out: [{ title: "\u067E\u0627\u0631\u0633\u06CC\u0633 \u0648\u0635\u0644 \u0634\u062F", body: "\u0627\u0632 \u0627\u06CC\u0646 \u0628\u0647 \u0628\u0639\u062F \u0628\u0631\u0646\u0627\u0645\u0647 \u0635\u0628\u062D \u0648 \u0647\u0634\u062F\u0627\u0631\u0647\u0627 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0645\u06CC\u200C\u0622\u06CC\u062F.", tag: "test", urgent: false }] };
   if (input) {
     const old = new Map((s.plan?.levels ?? []).map((l) => [l.id, l]));
@@ -102,19 +176,35 @@ async function tick(st, input, now, prices, max = 90) {
     s.morning = true;
     out.push(P ? { title: P.title, body: P.body, tag: "plan", urgent: false } : { title: "\u0628\u0631\u0646\u0627\u0645\u0647 \u0627\u0645\u0631\u0648\u0632 \u0622\u0645\u0627\u062F\u0647 \u0633\u0627\u062E\u062A \u0627\u0633\u062A", body: "\u0627\u067E \u0631\u0627 \u0628\u0627\u0632 \u06A9\u0646 \u062A\u0627 \u0628\u0627 \u0622\u062E\u0631\u06CC\u0646 \u0642\u06CC\u0645\u062A\u200C\u0647\u0627 \u0633\u0627\u062E\u062A\u0647 \u0634\u0648\u062F. \u062D\u062F\u0648\u062F \u06CC\u06A9 \u062F\u0642\u06CC\u0642\u0647 \u0637\u0648\u0644 \u0645\u06CC\u200C\u06A9\u0634\u062F.", tag: "plan", urgent: false });
   }
+  if (t.min >= 495) {
+    for (const d of s.plan?.due ?? []) if (d.day === t.day && !s.seen?.includes("due:" + d.id)) {
+      (s.seen ??= []).push("due:" + d.id);
+      out.push({ title: d.title, body: d.body, tag: "due:" + d.id, urgent: d.urgent });
+    }
+  }
   const L = P ? P.levels : (s.plan?.levels ?? []).filter((l) => l.id.startsWith("pos:")), live = L.filter((l) => t.min >= l.from && t.min <= l.till);
-  if (prices && live.length && s.calls < max) {
+  const eye = !!s.plan?.base && t.min >= 545 && t.min <= 750;
+  if (prices && (live.length || eye) && s.calls < max) {
     s.calls++;
-    const q = await prices(), sent = new Set(s.sent), E2 = [];
+    const B2 = await prices(), q = B2 instanceof Map ? B2 : B2.px, sent = new Set(s.sent), E2 = [];
     for (const l of live) {
-      const p = q.get(norm(l.s));
-      if (p) E2.push(...fresh(check(l, p, t.min), sent));
+      const p2 = q.get(norm(l.s));
+      if (p2) E2.push(...fresh(check(l, p2, t.min), sent));
     }
     s.sent = [...sent];
     const U = E2.filter((e) => e.urgent), R = E2.filter((e) => !e.urgent);
     for (const e of U) out.push({ title: e.title, body: e.body, tag: e.key, urgent: true });
     if (R.length > 2) out.push({ title: `${R.length} \u0646\u0645\u0627\u062F \u0628\u0647 \u0628\u0627\u0632\u0647 \u06CC\u0627 \u0633\u0637\u062D \u0645\u0647\u0645 \u0631\u0633\u06CC\u062F\u0646\u062F`, body: R.map((e) => `${e.title}\u060C ${e.body}`).join("\n"), tag: "near", urgent: false });
     else for (const e of R) out.push({ title: e.title, body: e.body, tag: e.key, urgent: false });
+    if (eye && !(B2 instanceof Map) && B2.rows.length > 100) {
+      const base = Object.fromEntries(Object.entries(s.plan.base).map(([k, v]) => [k, v * 1e6])), r = events(B2.rows, base, new Set(s.plan.mine ?? []), s.snap ?? null, t.day, t.min);
+      s.snap = { ...r.snap, m: r.snap.m.slice(-14) };
+      const L2 = r.out.filter((x) => !s.seen?.includes(x.key) && (x.kind === "market" && x.w >= 8 || x.mine && x.kind !== "volume")).slice(0, 3);
+      for (const x of L2) {
+        (s.seen ??= []).push(x.key);
+        out.push({ title: x.title, body: x.body, tag: x.key, urgent: x.kind === "market" && x.tone === "dn" });
+      }
+    }
   }
   return { st: s, out };
 }
@@ -129,7 +219,11 @@ async function brs(key) {
     const r = await fetch(`https://Api.BrsApi.ir/Tsetmc/AllSymbols.php?key=${encodeURIComponent(key)}`, { signal: c.signal });
     if (!r.ok) throw new Error("brs " + r.status);
     const j = await r.json(), rows = Array.isArray(j) ? j : j.data ?? [];
-    return new Map(rows.map((x) => [norm(x.l18), Number(x.pl) || Number(x.pc) || 0]));
+    const N = (v) => Number(v) || 0, Z = (v) => Number(v) || null;
+    return { px: new Map(rows.map((x) => [norm(x.l18), N(x.pl) || N(x.pc)])), rows: rows.filter((x) => N(x.py) > 0).map((x) => {
+      const last = N(x.pl) || N(x.pc), c2 = N(x.Buy_CountI) + N(x.Sell_CountI) > 0;
+      return { s: norm(x.l18), last, prev: N(x.py), value: N(x.tval), max: Z(x.tmax), min: Z(x.tmin), bid: Z(x.pd1), ask: Z(x.po1), rb: c2 ? N(x.Buy_I_Volume) * last : null, rs: c2 ? N(x.Sell_I_Volume) * last : null, nb: c2 ? N(x.Buy_CountI) : null, ns: c2 ? N(x.Sell_CountI) : null, stock: true };
+    }) };
   } finally {
     clearTimeout(t);
   }

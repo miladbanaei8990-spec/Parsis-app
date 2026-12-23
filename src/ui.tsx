@@ -12,14 +12,14 @@ export const jdate = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateStrin
 export const P = ({ v, d = 1 }: { v: Num | undefined; d?: number }) => <span className={tone(v)}>{pct(v, d)}</span>;
 
 export function useLoad<T>(f: () => Promise<T>, deps: unknown[]) {
-  const [s, set] = useState<{ d: T | null; e: string | null }>({ d: null, e: null }), id = useRef(0);
+  const [s, set] = useState<{ d: T | null; e: string | null; ok: boolean }>({ d: null, e: null, ok: false }), id = useRef(0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const run = useCallback(() => { const me = ++id.current; set((x) => ({ ...x, e: null })); f().then((d) => me === id.current && set({ d, e: null }), (e) => me === id.current && set({ d: null, e: (e as Error).message })); }, deps);
+  const run = useCallback(() => { const me = ++id.current; set((x) => ({ ...x, e: null })); f().then((d) => me === id.current && set({ d, e: null, ok: true }), (e) => me === id.current && set({ d: null, e: (e as Error).message, ok: false })); }, deps);
   useEffect(() => { run(); return () => { id.current++; }; }, [run]); return { ...s, reload: run };
 }
 export function Load<T>({ f, k, children }: { f: () => Promise<T>; k: unknown[]; children: (d: T, reload: () => void) => ReactNode }) {
   const r = useLoad(f, k); if (r.e) return <div className="card err"><b>داده نرسید</b><p>{r.e}</p><button className="btn" onClick={r.reload}>تلاش دوباره</button></div>;
-  return r.d ? <>{children(r.d, r.reload)}</> : <div aria-busy="true" aria-label="در حال دریافت">{[0, 1, 2, 3].map((i) => <div className="skel" key={i} />)}</div>;
+  return r.ok ? <>{children(r.d as T, r.reload)}</> : <div aria-busy="true" aria-label="در حال دریافت">{[0, 1, 2, 3].map((i) => <div className="skel" key={i} />)}</div>;
 }
 export const Card = ({ title, sub, right, children }: { title?: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode }) => <section className="card">{(title || right) && <header><div><h2>{title}</h2>{sub && <p className="sub">{sub}</p>}</div>{right}</header>}{children}</section>;
 export const Stats = ({ items }: { items: { l: string; v: ReactNode; s?: ReactNode }[] }) => <dl className="stats">{items.map((x) => <div key={x.l}><dt>{x.l}</dt><dd>{x.v}</dd>{x.s && <small>{x.s}</small>}</div>)}</dl>;

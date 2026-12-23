@@ -18,5 +18,5 @@ export function fresh(E: Ev[], sent: Set<string>): Ev[] { return E.filter((e) =>
 export const tehran = (d = new Date()) => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value])), day = `${p.year}-${p.month}-${p.day}`; return { day, min: +p.hour * 60 + +p.minute, dow: new Date(day + "T00:00:00Z").getUTCDay() }; };
 export type Due = { id: string; day: string; title: string; body: string; urgent: boolean };
 /** base: ارزش معمول روزانه هر نماد (میلیون ریال)، mine: نمادهای خودم، due: خبرهای تاریخ‌دار مثل سررسید آپشن */
-export type Extra = { base?: Record<string, number>; mine?: string[]; due?: Due[]; pulse?: string; off?: { day: string; off: boolean; text: string }[] };
+export type Extra = { base?: Record<string, number>; mine?: string[]; due?: Due[]; pulse?: string; zones?: Level[]; off?: { day: string; off: boolean; text: string }[] };
 export type Sync = { v: 1; day: string; title: string; body: string; levels: Level[] } & Extra;

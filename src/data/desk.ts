@@ -10,7 +10,7 @@ import { peek, solve, work } from "./compute";
 import { carry, putsFor } from "../engine/options";
 import { Args, Port, build } from "../engine/portfolio";
 import { FEES, LEVERAGED, fundFee } from "../engine/rules";
-import { Ev, Extra, check, fresh, tehran } from "../engine/alerts";
+import { Ev, Extra, Level, check, fresh, tehran } from "../engine/alerts";
 import { HopOut, hopMoves } from "../engine/hop";
 import { Done, Item as PItem, Plan, Rec, fundTurns, makePlan, outcome, planDay, regime, toSync } from "../engine/plan";
 import { TRUST } from "../engine/allocate";
@@ -151,9 +151,9 @@ export async function dossier(symbol: string, value = settings().equity * 0.05):
 export const positions = () => lsGet<Position[]>("positions", []); const savePos = (p: Position[]) => lsSet("positions", p);
 export const cash = (v?: number) => { if (v !== undefined) { if (!Number.isFinite(v)) throw new Error("مبلغ نقد نامعتبر است"); lsSet("cash", v); } return lsGet("cash", 0); };
 const fee = (k: string, side: number, cls?: string) => (k === "option" ? 0.001 : k === "fund" && cls ? fundFee(cls, settings().fee)[side > 0 ? "buy" : "sell"] : FEES[k === "stock" ? "stock" : "etf"][side > 0 ? "buy" : "sell"]), feeOf = (k: string, c: string | undefined, side: number) => fee(k, side, c);
-export function addPosition(d: { symbol: string; kind: Position["kind"]; side: 1 | -1; qty: number; price: number; stop: Num; target: Num; note: string; use_cash: boolean }) {
+export function addPosition(d: { symbol: string; kind: Position["kind"]; side: 1 | -1; qty: number; price: number; stop: Num; target: Num; note: string; use_cash: boolean; t1?: number }) {
   const symbol = M.norm(d.symbol); if (!symbol || !(d.qty > 0) || !(d.price > 0)) throw new Error("نماد، تعداد و قیمت را کامل و مثبت وارد کن"); if (d.side < 0 && d.kind !== "option") throw new Error("فروش بدون دارایی فقط برای آپشن ثبت می‌شود");
-  const size = d.kind === "option" ? 1000 : 1, all = positions(); savePos([...all, { id: Date.now(), symbol, kind: d.kind, side: d.side, qty: d.qty, size, price: d.price, opened: M.today(), stop: d.stop, target: d.target, note: d.note.slice(0, 300), status: "open" }]); if (d.use_cash) cash(cash() - d.side * d.qty * size * d.price * (1 + d.side * fee(d.kind, d.side)));
+  const size = d.kind === "option" ? 1000 : 1, all = positions(); savePos([...all, { id: Date.now(), symbol, kind: d.kind, side: d.side, qty: d.qty, size, price: d.price, opened: M.today(), stop: d.stop, target: d.target, ...(d.t1 ? { t1: d.t1 } : {}), note: d.note.slice(0, 300), status: "open" }]); if (d.use_cash) cash(cash() - d.side * d.qty * size * d.price * (1 + d.side * fee(d.kind, d.side)));
 }
 export const editPosition = (id: number, d: Partial<Pick<Position, "stop" | "target" | "qty" | "price">>) => savePos(positions().map((p) => (p.id === id ? { ...p, ...d } : p)));
 export function closePosition(id: number, price: number) { const p = positions().find((x) => x.id === id); if (!p || !(price >= 0)) throw new Error("قیمت نامعتبر است"); const s = -p.side; savePos(positions().map((x) => (x.id === id ? { ...x, status: "closed", close_price: price, closed: M.today() } : x))); cash(cash() - s * p.qty * p.size * price * (1 + s * fee(p.kind, s, p.cls))); }
@@ -164,8 +164,10 @@ export function restore(t: string) { const j = JSON.parse(t); if (j.app !== "par
 // ---------- تیک «انجام دادم» ----------
 export const fills = () => lsGet<Fill[]>("fills", []);
 /** رادار و مشاور سررسید این‌ها را می‌نویسند تا نگهبان ابری هم وقتی اپ بسته است ببیند */
+/** سطح‌های استراتژی خودم: ورود به محدوده و هدف اول معامله‌های باز */
+const zoneLevels = (Z: Level[] = []): Level[] => [...Z, ...positions().filter((p) => p.status === "open" && p.t1 && (p.stop ?? 0) < p.price).map((p): Level => ({ id: `zt:${p.id}`, s: p.symbol, dn: null, dnL: "", up: p.t1!, upL: "هدف اول (چیزی نفروش؛ حد ضرر را به سربه‌سر بیاور)", in: null, inL: "", near: 0.01, from: 540, till: 750 }))];
 export const setExtra = async (e: Extra): Promise<void> => { await kvSet("extra", { ...(await kvGet<Extra>("extra")), ...e }); };
-const send = async (p: Plan) => { const e = (await kvGet<Extra>("extra")) ?? {}, b = toSync(now(p)); return sync({ ...b, ...e, body: e.pulse ? `${e.pulse}\n${b.body}` : b.body }); };
+const send = async (p: Plan) => { const e = (await kvGet<Extra>("extra")) ?? {}, b = toSync(now(p)), { zones: Z, ...rest } = e; return sync({ ...b, ...rest, levels: [...b.levels, ...zoneLevels(Z)], body: e.pulse ? `${e.pulse}\n${b.body}` : b.body }); };
 export const resend = async (): Promise<void> => { const c = await kvGet<Saved>("plan:cur"); if (c) await send(c.plan).catch(() => undefined); };
 const now = (p: Plan): Plan => ({ ...p, levels: levelsNow(p.levels, p.at, fills(), positions()) });
 /** بعد از ثبت یا ویرایش خودم، برنامه امروز همان می‌ماند و از نو ساخته نمی‌شود؛ فقط هشدارها به‌روز می‌شوند */
@@ -253,7 +255,7 @@ export async function planRecord(): Promise<Done[]> { const R = (await kvGet<Rec
 // ---------- پایش زنده داخل اپ ----------
 export const watch = { at: 0, count: 0, error: false };
 export async function watchTick(): Promise<Ev[]> {
-  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (!c || isOff(t.day)) return []; const L = now(c.plan).levels.filter((l) => t.min >= l.from && t.min <= l.till && (c.plan.day === t.day || l.id.startsWith("pos:"))); watch.count = L.length; if (!L.length) return [];
+  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (isOff(t.day)) return []; const L = [...(c ? now(c.plan).levels.filter((l) => c.plan.day === t.day || l.id.startsWith("pos:")) : []), ...zoneLevels((await kvGet<Extra>("extra"))?.zones)].filter((l) => t.min >= l.from && t.min <= l.till); watch.count = L.length; if (!L.length) return [];
   let q: Map<string, number>; try { q = await M.quotes(L.map((l) => ({ s: l.s, ins: l.ins }))); watch.at = Date.now(); watch.error = false; } catch { watch.error = true; return []; }
   const S = lsGet<{ d: string; k: string[] }>("sent", { d: "", k: [] }), sent = new Set(S.d === t.day ? S.k : []), out = L.flatMap((l) => fresh(check(l, q.get(l.s) ?? 0, t.min), sent)); if (out.length) { lsSet("sent", { d: t.day, k: [...sent] });
     // اگر پایش ابری وصل است اعلان گوشی را همان می‌فرستد؛ اینجا فقط داخل اپ نشان می‌دهیم تا دوبار نیاید

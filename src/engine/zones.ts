@@ -133,7 +133,7 @@ function hEngine(H: HIn, cost0: number, move: boolean) {
   return { S, all, late, base, anyBase, run, from: from.slice(0, 10), to: to.slice(0, 10) };
 }
 function hTest(H: HIn, cost: number, move: boolean, any: boolean): ZTest { const x = hEngine(H, cost, move); return { rows: summary(x.all, any ? x.anyBase : x.base, (d) => { const j = toJ(d.slice(0, 10)); return `${j[0]}/${String(j[1]).padStart(2, "0")}`; }), from: x.from, to: x.to, stocks: x.S.length }; }
-const pickR = (x: Res) => ({ r: x.r, end: x.end! });
+const pickR = (x: Res) => ({ r: x.r, end: x.end!, open: x.open });
 /** پول نهایی روش خودش (ورود ۵ دقیقه، هر دو محدوده) کنار خریدار دیر، نگه‌دارنده، طلا و درآمد ثابت */
 export function hourMoney(H: HIn, cost: number, gold: Bars[], C: number, rf: number): Money { const x = hEngine(H, cost, true), mine = x.all.filter((t) => t.mode === "conf").map((t): MTrade => ({ s: t.s!, d: t.d, e: t.e!, stop: t.stop!, ...pickR(t) })); return money(Object.fromEntries(x.S.map((s) => [s.name, { day: s.day, cost: s.cost }])), mine, x.late, x.from, x.to, gold, C, rf); }
 // ---------- کارنامه زنده ----------

@@ -6,7 +6,7 @@ import { HKEYS, HKey, HORIZON, Period, periods } from "../engine/horizon";
 import type { LeagueOut } from "../engine/league";
 import type { OptBt } from "../engine/optbt";
 import type { XOut } from "../engine/xs";
-import { peek, solve } from "./compute";
+import { peek, solve, work } from "./compute";
 import { carry, putsFor } from "../engine/options";
 import { Args, Port, build } from "../engine/portfolio";
 import { FEES, LEVERAGED, fundFee } from "../engine/rules";
@@ -14,6 +14,7 @@ import { Ev, check, fresh, tehran } from "../engine/alerts";
 import { HopOut, hopMoves } from "../engine/hop";
 import { Done, Item as PItem, Plan, Rec, fundTurns, makePlan, outcome, planDay, regime, toSync } from "../engine/plan";
 import { TRUST } from "../engine/allocate";
+import { DeskOut, Idea, Tilt, runDesk } from "../engine/optdesk"; import { trendOf } from "../engine/sim"; import { Flow, Liq, flow, tradable } from "../engine/liquid"; import { Smart, smart } from "../engine/levels"; import { Verdict, optVerdict, stockVerdict } from "../engine/verdict"; import { Goal, goalSim } from "../engine/goal"; import type { ExitOut } from "../engine/exits"; import { clip } from "../engine/math"; import { daily, ideaItem } from "../engine/plan";
 import { cloud, sync } from "./cloud";
 import { FLine, Fill, apply, levelsNow, linesOf, realized, undo } from "../engine/fills";
 import { Stocks, pickUniverse, screen } from "../engine/stocks";
@@ -98,9 +99,18 @@ export async function optionTest(hold = 15): Promise<OptBt> {
 }
 const trust = (x: XOut | null) => (x && (x.status === "confirmed" || x.status === "risk") ? new Map(x.picks.map((p) => [p.symbol, p.votes])) : undefined);
 /** دارایی‌های ثبت‌شده در سه طبقه؛ آپشن‌ها بیرون می‌مانند */
-export async function rebalance() {
+export type Vet = { liq: Liq; flow: Flow };
+/** معامله‌پذیری و پول یک نماد برای سفارشی با این ارزش */
+export async function vet(symbol: string, value: number, h?: Series): Promise<Vet | null> { const m = await M.market(), r = m.rows.find((x) => x.symbol === symbol); if (!r) return null; const [i, c] = await Promise.all([r.stock ? M.info(r.ins) : null, M.flows(r.ins)]), val = M.values(r.ins); return { liq: tradable(r, h, val, value, i?.float ?? null, M.isOpen()), flow: flow(r, c, h, val) }; }
+/** reserve: پولی که برای آپشن کنار می‌ماند و وارد تخصیص سهام و طلا نمی‌شود */
+export async function rebalance(reserve = 0) {
   const [d, g, s, f, h] = [await decision(), await gold(), await stocks(), await funds(), await holdings()], cls = new Map(f.rows.map((r) => [r.symbol, r.cls])), held: Held[] = h.rows.filter((r) => r.kind !== "option" && r.current).map((r) => ({ symbol: r.symbol, units: r.qty, price: r.current!, value: r.value!, cls: r.kind === "gold" || ["gold", "silver"].includes(cls.get(r.symbol) ?? "") ? "gold" : cls.get(r.symbol) === "fixed" ? "fix" : "eq" }));
-  const own = held.length > 0 || h.cash > 0; return { d, own, options: h.rows.some((r) => r.kind === "option"), move: moves(d.target, held, own ? h.cash : settings().equity, g, s, f, undefined, { gold: trust(await goldLeague().catch(() => null)), eq: trust(await peek<XOut>("stock-" + settings().horizon)), fund: [...(trust(await fundLeague().catch(() => null)) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0] }) };
+  const own = held.length > 0 || h.cash > 0, pg = trust(await goldLeague().catch(() => null)), pe = trust(await peek<XOut>("stock-" + settings().horizon)), pf = [...(trust(await fundLeague().catch(() => null)) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0], ban = new Set<string>(), vets = new Map<string, Vet>(), out: { symbol: string; why: string }[] = [], all = { ...f.hist, ...s.hist };
+  // هر خریدی که خروجش مطمئن نیست کنار می‌رود و نفر بعدی جایش می‌آید
+  const run = () => moves(d.target, held, (own ? h.cash : settings().equity) - (own ? Math.min(reserve, Math.max(0, h.cash)) : reserve), { ...g, rows: g.rows.filter((r) => !ban.has(r.symbol)) }, { ...s, rows: s.rows.filter((r) => !ban.has(r.symbol)) }, { ...f, rows: f.rows.filter((r) => !ban.has(r.symbol)) }, undefined, { gold: pg, eq: pe, fund: pf }); let move = run();
+  for (let k = 0; k < 6; k++) { const B = move.orders.filter((o) => o.side === "buy" && !vets.has(o.symbol)); for (const [i, v] of (await Promise.all(B.map((o) => vet(o.symbol, o.value, all[o.symbol]).catch(() => null)))).entries()) if (v) { vets.set(B[i].symbol, v); if (v.liq.ok === "no" && B[i].cls !== "fix") { ban.add(B[i].symbol); out.push({ symbol: B[i].symbol, why: v.liq.checks.find((c) => c.s === -1)?.t ?? v.liq.sum }); } } if (!B.some((o) => ban.has(o.symbol))) break; move = run(); }
+  for (const o of move.orders) if (o.side === "buy" && vets.get(o.symbol)?.liq.ok === "half" && o.cls !== "fix") { o.units = Math.floor(o.units / 2); o.value = o.units * o.price; }
+  return { d, own, options: h.rows.some((r) => r.kind === "option"), vets, dropped: out, move };
 }
 // ---------- استراتژی‌های چندپایه ----------
 const uaHist = () => once("uah", async (m) => { const o = await options(), u = new Set(o.filter((x) => x.value > 0).map((x) => x.underlying)), R = m.rows.filter((r) => u.has(r.symbol)); return M.histories(R, 700, "تاریخچه دارایی‌های پایه آپشن"); });
@@ -114,6 +124,27 @@ export async function overlays() {
   const h = await uaHist(), r = await rf(), qty = new Map<string, number>(); for (const x of can) qty.set(x.symbol, (qty.get(x.symbol) ?? 0) + x.qty);
   const rows = [...qty].flatMap(([symbol, q]) => { const s = h[symbol]; if (!s || s.v.length < 130) return []; const v = s.v, n = v.length, sd = std(v.slice(-61).map((x, i, A) => (i ? Math.log(x / A[i - 1]) : null))) || 0.02, L = [21, 63, 126].filter((l) => n > l), t = mean(L.map((l) => Math.max(-2, Math.min(2, (Math.log(v[n - 1] / v[n - 1 - l]) - (Math.log(1 + r) * l) / 245) / (sd * Math.sqrt(l)))) / 2))!; return [{ symbol, qty: q, trend: t, list: overlay(symbol, q, o, s, r, t) }]; });
   return { rows, held: H.length, without: H.filter((x) => !u.has(x.symbol)).map((x) => x.symbol) };
+}
+
+// ---------- میز آپشن ----------
+/** جهت هر دارایی پایه: روند چندافقی، قدرت خریدار حقیقی و پول پنج روز اخیر */
+async function tilts(o: Opt[], hist: Record<string, Series>): Promise<Record<string, Tilt>> {
+  const m = await M.market(), w = new Map<string, number>(); for (const x of o) w.set(x.underlying, (w.get(x.underlying) ?? 0) + x.value); const top = new Set([...w].sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k]) => k)), out: Record<string, Tilt> = {}, rr = await rf();
+  await Promise.all([...w.keys()].map(async (u) => { const h = hist[u], r = m.rows.find((x) => x.symbol === u); if (!h || !r) return; const tr = trendOf(h, rr), F = top.has(u) ? flow(r, await M.flows(r.ins), h, M.values(r.ins)) : null, pw = F?.power5 ?? F?.power ?? null, a = pw ? clip(Math.log2(pw) / 1.2, -1, 1) : 0, b = F?.pct5 != null ? clip(F.pct5 / 0.12, -1, 1) : 0, why = [tr > 0.25 ? "روند چندافقی مثبت" : tr < -0.25 ? "روند چندافقی منفی" : "روند خنثی"]; if (F && F.pct5 !== null) why.push(F.name); if (pw) why.push(`قدرت خریدار ${pw.toLocaleString("fa-IR", { maximumFractionDigits: 2 })}`); out[u] = { t: clip(0.65 * tr + 0.2 * a + 0.15 * b, -1, 1), trend: tr, flow: F?.pct5 ?? null, power: pw, why }; })); return out;
+}
+export const optDesk = () => once("odesk" + JSON.stringify([settings().equity, settings().wild, settings().risk]), async (m): Promise<DeskOut> => { const z = settings(), o = await options(), h = await uaHist(), H = await holdings(), eq = H.rows.length || H.cash ? H.total : z.equity; return work<DeskOut>("desk", [o, h, await tilts(o, h), { equity: eq, risk: z.risk, wild: z.wild, rf: await rf(), closed: m.session !== null || !M.isOpen() } satisfies Parameters<typeof runDesk>[3]]); });
+export async function deskView() { const d = await optDesk(), t = await peek<OptBt>("opt15"); return { ...d, status: t?.status ?? "none", ideas: d.ideas.map((x) => ({ ...x, v: optVerdict(x, t?.status ?? "none") })) }; }
+/** ثبت یک ایده آپشن که در برنامه امروز نیست */
+export async function fillIdea(x: Idea): Promise<string | null> { const p = await plan(), m = await M.market(), g = m.rows.find((r) => r.symbol === x.underlying), c = g?.stock ? "stock" : g && classify(g.symbol, g.name) === "gold" ? "gold" : "fund", h = (await uaHist())[x.underlying]; const i = p.items.find((q) => q.idea?.id === x.id) ?? ideaItem(x, daily(h), c, "none"); if (fillOf(p, i)) throw new Error("این پیشنهاد قبلاً در سبدت ثبت شده."); return fill(p, i); }
+/** سهم آپشن در برنامه: درآمدی و جهت‌دار تا ۲۰٪ سرمایه، پرریسک فقط از بودجه خودش */
+function forPlan(I: Idea[], equity: number, wild: number, half: boolean): Idea[] {
+  const out: Idea[] = []; let left = 0.2 * equity, w = wild; for (const [g, n] of [["income", 2], ["swing", 2], ["wild", 3]] as const) for (const x of I.filter((y) => y.group === g && y.go).slice(0, n)) { const one = x.capital / x.units, k = Math.min(Math.max(1, half && g !== "wild" ? Math.floor(x.units / 2) : x.units), Math.floor((g === "wild" ? w : left) / one)); if (k < 1) continue; if (g === "wild") w -= k * one; else left -= k * one; const q = k / x.units; out.push({ ...x, units: k, capital: x.capital * q, maxLoss: x.maxLoss * q, maxProfit: x.maxProfit === null ? null : x.maxProfit * q, curve: x.curve.map(([a, b, c]) => [a, b * q, c * q]), greeks: x.greeks && { delta: x.greeks.delta * q, gamma: x.greeks.gamma * q, theta: x.greeks.theta * q, vega: x.greeks.vega * q } }); } return out;
+}
+export async function goal(): Promise<Goal | null> { const z = settings(), L = await league(), c = L.curve, core: number[] = []; for (let i = 21; i < c.length; i += 5) core.push(c[i][1] / c[i - 21][1] - 1); const W = (await optDesk().catch(() => null))?.ideas.filter((x) => x.wild && x.go).slice(0, 3).map((x) => x.wild!.q) ?? []; return goalSim(core, W, W.length ? Math.min(0.5, z.wild / z.equity) : 0, z.goal); }
+export async function exitTest(): Promise<ExitOut> { const m = await M.market(); await stocks(); const R = pickUniverse(m.rows).slice(0, 80), h = await M.histories(R, 1200, "تاریخچه پنج‌ساله سهم‌ها"), last = R.map((r) => h[r.symbol]?.d.at(-1) ?? "").sort().pop() ?? ""; if (R.filter((r) => (h[r.symbol]?.v.length ?? 0) > 260).length < 20) throw new Error("تاریخچه کافی از بورس نرسید؛ کمی بعد دوباره بزن"); return solve<ExitOut>("exits", "exits", last, () => [Object.fromEntries(R.filter((r) => h[r.symbol]).map((r) => [r.symbol, h[r.symbol]])), 0.0125 + 0.003]); }
+export type Dossier = { symbol: string; name: string; row: import("../engine/types").Row; h: Series; val: number[]; liq: Liq; flow: Flow; lv: Smart; trend: number; v: Verdict };
+export async function dossier(symbol: string, value = settings().equity * 0.05): Promise<Dossier> {
+  const m = await M.market(), row = m.rows.find((x) => x.symbol === symbol); if (!row) throw new Error("این نماد در تابلوی امروز پیدا نشد"); const h = { ...(await funds()).hist, ...(await stocks()).hist }[symbol] ?? (await M.histories([row], 300, "تاریخچه " + symbol))[symbol]; if (!h) throw new Error("تاریخچه این نماد نرسید"); const x = await vet(symbol, value, h), rr = await rf(), trend = trendOf(h, rr), lv = smart(h, row.last, daily(h), rr); return { symbol, name: row.name, row, h, val: M.values(row.ins), liq: x!.liq, flow: x!.flow, lv, trend, v: stockVerdict({ symbol, trend, pros: [], liq: x!.liq, flow: x!.flow, lv, ev: "none" }) };
 }
 
 // ---------- دارایی من ----------
@@ -188,7 +219,7 @@ export const isLev = (s: string) => LEVERAGED.has(s);
 
 // ---------- برنامه روز ----------
 type Saved = { stamp: string; plan: Plan };
-const planStamp = () => { const { day, min } = tehran(), z = settings(), P = positions().filter((p) => p.status === "open"); return JSON.stringify([2, planDay(day, min), P.map((p) => [p.id, p.qty, p.stop, p.target]), cash(), z.equity, z.risk, z.profile, z.horizon, z.fee]); };
+const planStamp = () => { const { day, min } = tehran(), z = settings(), P = positions().filter((p) => p.status === "open"); return JSON.stringify([3, planDay(day, min), P.map((p) => [p.id, p.qty, p.stop, p.target]), cash(), z.equity, z.risk, z.profile, z.horizon, z.fee, z.wild]); };
 let building: Promise<Plan> | null = null;
 /** برنامه هر روز یک بار ساخته می‌شود و تا آخر آن روز ثابت می‌ماند، مگر دارایی یا تنظیمات عوض شود یا خودت تازه‌اش کنی */
 export async function plan(force = false): Promise<Plan> {
@@ -197,11 +228,15 @@ export async function plan(force = false): Promise<Plan> {
 }
 async function makeToday(): Promise<Plan> {
   const notes: string[] = [], safe = async <T,>(f: () => Promise<T>, name: string): Promise<T | null> => { try { return await f(); } catch { notes.push(`${name} این بار حساب نشد.`); return null; } };
-  const [m, g, s, f, h, z] = [await M.market(), await gold(), await stocks(), await funds(), await holdings(), settings()], mv = await rebalance(), rows = new Map(m.rows.map((r) => [r.symbol, r])), fc = new Map(f.rows.map((r) => [r.symbol, r.cls]));
-  const bt = await safe(() => goldBacktest(1), "آزمون چرخش طلا"), H = await safe(hop, "چرخش درآمد ثابت"), fl = await safe(() => fundLeague(), "لیگ صندوق‌های سهامی"), st = await safe(strategies, "استراتژی آپشن"), ot = await peek<OptBt>("opt15"), fh = H ? await fixedHist() : {};
+  const [m, g, s, f, h, z] = [await M.market(), await gold(), await stocks(), await funds(), await holdings(), settings()], od = await optDesk().catch(() => null), eq0 = h.rows.length || h.cash ? h.total : settings().equity, ot = await peek<OptBt>("opt15"), ideas = od ? forPlan(od.ideas, eq0, settings().wild, ot?.status === "rejected") : [], need = ideas.reduce((q, x) => q + x.capital, 0), mv = await rebalance(need), rows = new Map(m.rows.map((r) => [r.symbol, r])), fc = new Map(f.rows.map((r) => [r.symbol, r.cls]));
+  const bt = await safe(() => goldBacktest(1), "آزمون چرخش طلا"), H = await safe(hop, "چرخش درآمد ثابت"), fl = await safe(() => fundLeague(), "لیگ صندوق‌های سهامی"), rr = await rf(), fh = H ? await fixedHist() : {};
   const pos_ = h.rows.filter((r) => r.kind !== "option"), mine = [...new Set(pos_.map((r) => r.symbol))], cls = (x: string): PItem["kind"] => (rows.get(x)?.stock ? "stock" : g.rows.some((r) => r.symbol === x) || fc.get(x) === "silver" ? "gold" : fc.get(x) === "fixed" ? "fixed" : "fund"), hist = { ...f.hist, ...s.hist }, extra = mine.filter((x) => !hist[x] && rows.has(x)); if (extra.length) Object.assign(hist, await M.histories(extra.map((x) => rows.get(x)!), 300, "تاریخچه دارایی‌ها").catch(() => ({})));
   const eqf = pos_.filter((r) => r.current && ["equity", "sector", "index"].includes(fc.get(r.symbol) ?? "")).map((r) => ({ symbol: r.symbol, units: r.qty, price: r.current! })), day = tehran(), above = s.market?.above_ma50 ?? null, reg = regime(mv.d.eq, above);
-  const p = makePlan({ day: planDay(day.day, day.min), at: Date.now(), regime: reg, equity: mv.own ? h.total : z.equity, risk: z.risk, cash: h.cash, total: h.total, own: mv.own, move: mv.move, moveEv: mv.d.league.status, hist, cls, ins: (x) => rows.get(x)?.ins, positions: pos_.map((r) => ({ id: r.id, symbol: r.symbol, kind: r.kind, side: r.side, qty: r.qty, price: r.price, current: r.current, stop: r.stop, target: r.target })), gold: mine.some((x) => cls(x) === "gold") ? switches(g.rows, g.phi, mine.filter((x) => cls(x) === "gold")) : [], goldEv: bt?.ready ? bt.status : "none", hop: H, hopMoves: H ? hopMoves(fh, mine.filter((x) => cls(x) === "fixed"), z.fee) : [], turns: fl ? fundTurns(eqf, fl.picks, (x) => rows.get(x)?.last ?? null, fl.metas[0].excess, TRUST[fl.status], HORIZON[z.horizon].days, turnCost(), fl.status) : [], strats: st?.rows ?? [], stratEv: ot?.status ?? "none", real: st?.real ?? {}, price: (x) => rows.get(x)?.last ?? null, notes });
+  const p = makePlan({ day: planDay(day.day, day.min), at: Date.now(), regime: reg, equity: mv.own ? h.total : z.equity, risk: z.risk, cash: h.cash, total: h.total, own: mv.own, move: mv.move, moveEv: mv.d.league.status, hist, cls, ins: (x) => rows.get(x)?.ins, positions: pos_.map((r) => ({ id: r.id, symbol: r.symbol, kind: r.kind, side: r.side, qty: r.qty, price: r.price, current: r.current, stop: r.stop, target: r.target })), gold: mine.some((x) => cls(x) === "gold") ? switches(g.rows, g.phi, mine.filter((x) => cls(x) === "gold")) : [], goldEv: bt?.ready ? bt.status : "none", hop: H, hopMoves: H ? hopMoves(fh, mine.filter((x) => cls(x) === "fixed"), z.fee) : [], turns: fl ? fundTurns(eqf, fl.picks, (x) => rows.get(x)?.last ?? null, fl.metas[0].excess, TRUST[fl.status], HORIZON[z.horizon].days, turnCost(), fl.status) : [], ideas, stratEv: ot?.status ?? "none", smart: (x, ref) => (hist[x] ? smart(hist[x], ref, daily(hist[x]), rr) : null), price: (x) => rows.get(x)?.last ?? null, notes });
+  if (!od) notes.push("زنجیره آپشن این بار نرسید؛ بازسازی را بزن."); else if (!ideas.length) notes.push(`از ${od.tried.toLocaleString("fa-IR")} ترکیب آپشن، امروز هیچ‌کدام هم سود انتظاری مثبت و هم خروج مطمئن نداشت. نزدیک‌ترین‌ها در تب آپشن هستند.`); if (mv.own && need > h.cash) notes.push(`برای آپشن‌ها ${Math.round(need - Math.max(0, h.cash)).toLocaleString("fa-IR")} ریال بیشتر از نقد فعلی لازم است؛ از درآمد ثابت آزاد کن یا فقط بخشی را بخر.`); if (od?.closed && ideas.length) notes.push("قیمت آپشن‌ها از آخرین جلسه است؛ صبح قبل از خرید، قیمت را با سقف نوشته‌شده مقایسه کن.");
+  for (const q of mv.dropped.slice(0, 4)) notes.push(`${q.symbol} کنار گذاشته شد: ${q.why}.`);
+  p.notes = notes;
+  for (const i of p.items) { if (i.idea) { i.v = optVerdict(i.idea, ot?.status ?? "none"); i.why = i.v.sum; continue; } if (i.kind === "fixed") continue; const x = mv.vets.get(i.symbol) ?? (await vet(i.symbol, i.value, hist[i.symbol]).catch(() => null)); if (x) { i.liq = x.liq; i.flow = x.flow; if (i.act === "buy") i.v = stockVerdict({ symbol: i.symbol, trend: hist[i.symbol] ? trendOf(hist[i.symbol], rr) : 0, pros: [i.why], liq: x.liq, flow: x.flow, lv: i.smart ?? null, ev: i.ev }); } }
   await kvSet("plan:cur", { stamp: planStamp(), plan: p } satisfies Saved);
   // ثبت برای کارنامه: فقط خریدهایی که حد ضرر و هدف دارند، هر نماد یک بار در روز، بدون پاک شدن
   const R = (await kvGet<Rec[]>("plans")) ?? [], seen = new Set(R.map((x) => x.day + x.s)); for (const i of p.items) if (i.act === "buy" && i.stop && i.target && !seen.has(p.day + i.symbol)) R.push({ day: p.day, s: i.symbol, stop: i.stop / i.ref - 1, target: i.target / i.ref - 1, hold: i.hold, ev: i.ev }); await kvSet("plans", R.slice(-600));

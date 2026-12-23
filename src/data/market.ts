@@ -157,6 +157,7 @@ export async function histories(list: { symbol: string; ins: string }[], len: nu
     try {
       const p = H.get(x.ins), get = async (k: number) => { const R = ((await getJson(`${B}/ClosingPrice/GetClosingPriceDailyList/${x.ins}/${k}`, 25000)).closingPriceDaily ?? []) as J[], last = lastOf(R), h = upTo(adjust(R), last?.day); return { last, h, val: valOf(R).slice(0, h.d.length) }; };
       let g: Awaited<ReturnType<typeof get>> | null = null, got = len; if (p && p.len >= len && p.h.d.length > 20 && Date.parse(S) - Date.parse(p.h.d[p.h.d.length - 1]) < 12 * 864e5) { const q = await get(15), m = q.last && stitch(p, q.h, q.val); if (m) { g = { ...m, last: q.last }; got = p.len; } } g ??= await get(len);
+      const was = p?.h.d ?? []; if (was.length && (g.h.d.at(-1) ?? "") < was[was.length - 1]) throw new Error("پاسخ ناقص از بورس"); // تاریخچه ناقص جای کامل را نمی‌گیرد
       const h = g.h, c: Cached = { s: S, len: got, at: Date.now(), h, val: g.val, last: g.last }; const z = H.get(x.ins); out[x.symbol] = h; if (!z || z.s < S || z.len <= c.len) H.set(x.ins, c); if (H.get(x.ins) === c && h.v.length) void kvSet("h5:" + x.ins, c); bad = 0; diag.ok++;
     } catch (e) { bad++; diag.fail++; diag.error = (e as Error).message; }
   };
@@ -213,6 +214,13 @@ export async function clientHistory(ins: string): Promise<{ day: string; power: 
   return ((j.clientType ?? []) as J[]).map((r) => { const s = String(r.recDate), b = n(r.buy_I_Value), x = n(r.sell_I_Value), nb = n(r.buy_I_Count), ns = n(r.sell_I_Count); return { day: `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`, power: nb && ns && x ? b / nb / (x / ns) : null, value: b + n(r.buy_N_Value), real_net: b - x }; }).sort((a, b) => (a.day < b.day ? -1 : 1)).slice(-70);
 }
 
+/** شناوری و حجم مبنا؛ هفته‌ای یک بار. اگر نام فیلد عوض شده باشد null برمی‌گردد و در اپ «نرسید» نوشته می‌شود */
+export async function info(ins: string): Promise<{ float: number | null; base: number | null }> {
+  const k = "ii:" + ins, c = await kvGet<{ at: number; float: number | null; base: number | null }>(k); if (c && Date.now() - c.at < 7 * 864e5) return c;
+  try { const j = (await getJson(`${B}/Instrument/GetInstrumentInfo/${ins}`, 12000)).instrumentInfo ?? {}, x = Number(j.kAjCapValCpsIdx), v = { float: Number.isFinite(x) && x > 0 && x <= 100 ? x / 100 : null, base: nz(j.baseVol) }; await kvSet(k, { at: Date.now(), ...v }); return v; } catch { return { float: null, base: null }; }
+}
+/** حقیقی و حقوقی روزانه؛ برای هر جلسه یک بار گرفته می‌شود */
+export async function flows(ins: string): Promise<Awaited<ReturnType<typeof clientHistory>>> { const k = "cf:" + ins, day = settled(), c = await kvGet<{ day: string; v: Awaited<ReturnType<typeof clientHistory>> }>(k); if (c?.day === day) return c.v; try { const v = await clientHistory(ins); if (v.length) await kvSet(k, { day, v }); return v; } catch { return c?.v ?? []; } }
 /** گزارش عیب‌یابی: پاسخ خام بورس برای چند نماد. فقط داده عمومی بازار؛ دارایی و کلید در آن نیست. */
 export async function report(): Promise<string> {
   const out: string[] = [`parsis v5 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";

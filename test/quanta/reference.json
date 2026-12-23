@@ -1,0 +1,249 @@
+[
+ {
+  "name": "cc",
+  "key": "covered_call",
+  "strikes": {
+   "K1": 2200
+  },
+  "prices": [
+   2000,
+   150
+  ],
+  "market": {
+   "spot": 2000,
+   "days": 45,
+   "vol": 0.4,
+   "rate": 0.3
+  },
+  "fees": {
+   "option_buy": 0.001,
+   "option_sell": 0.001,
+   "stock_buy": 0.003712,
+   "stock_sell": 0.0088,
+   "exercise": 0.0005,
+   "transfer_tax": 0.005,
+   "settlement": "physical"
+  },
+  "out": {
+   "capital": 1857.574,
+   "maxProfit": 330.32599999999996,
+   "maxLoss": 1857.574,
+   "breakevens": [
+    1874.065779
+   ],
+   "pp": 0.6527805124632968,
+   "pmax": 0.22697879306680158,
+   "exp": 83.28130191997454,
+   "annual": 277.1800238440204,
+   "locked": null,
+   "margin": false,
+   "delta": 0.6349684171486983,
+   "theta": 1.719760455843064
+  }
+ },
+ {
+  "name": "bcs",
+  "key": "bull_call_spread",
+  "strikes": {
+   "K1": 1800,
+   "K2": 2200
+  },
+  "prices": [
+   300,
+   90
+  ],
+  "market": {
+   "spot": 2000,
+   "days": 60,
+   "vol": 0.45,
+   "rate": 0.3
+  },
+  "fees": {
+   "option_buy": 0.001,
+   "option_sell": 0.001,
+   "stock_buy": 0.003712,
+   "stock_sell": 0.0088,
+   "exercise": 0.0005,
+   "transfer_tax": 0.005,
+   "settlement": "physical"
+  },
+  "out": {
+   "capital": 210.39,
+   "maxProfit": 176.61,
+   "maxLoss": 227.1300000000001,
+   "breakevens": [
+    2029.146489
+   ],
+   "pp": 0.4322991126674419,
+   "pmax": 0.269733950328385,
+   "exp": -34.08107404564527,
+   "annual": 3975.4201120784387,
+   "locked": null,
+   "margin": false,
+   "delta": 0.39003783132705405,
+   "theta": -0.045576737856049876
+  }
+ },
+ {
+  "name": "ic",
+  "key": "iron_condor",
+  "strikes": {
+   "K1": 1600,
+   "K2": 1800,
+   "K3": 2200,
+   "K4": 2400
+  },
+  "prices": [
+   20,
+   60,
+   70,
+   25
+  ],
+  "market": {
+   "spot": 2000,
+   "days": 30,
+   "vol": 0.35,
+   "rate": 0.3
+  },
+  "fees": {
+   "option_buy": 0.001,
+   "option_sell": 0.001,
+   "stock_buy": 0.0,
+   "stock_sell": 0.0,
+   "exercise": 0.0005,
+   "transfer_tax": 0.005,
+   "settlement": "physical"
+  },
+  "out": {
+   "capital": 128.475,
+   "maxProfit": 84.825,
+   "maxLoss": 128.475,
+   "breakevens": [
+    1716.075,
+    2272.725
+   ],
+   "pp": 0.8372576449468854,
+   "pmax": 0.6826579780232731,
+   "exp": 52.75957643456824,
+   "annual": 47626.778458273344,
+   "locked": null,
+   "margin": false,
+   "delta": -0.10916305413496746,
+   "theta": 1.2943446096488629
+  }
+ },
+ {
+  "name": "conv",
+  "key": "conversion",
+  "strikes": {
+   "K1": 2000
+  },
+  "prices": [
+   2000,
+   80,
+   180
+  ],
+  "market": {
+   "spot": 2000,
+   "days": 40,
+   "vol": 0.4,
+   "rate": 0.3
+  },
+  "fees": {
+   "option_buy": 0.001,
+   "option_sell": 0.001,
+   "stock_buy": 0.003712,
+   "stock_sell": 0.0088,
+   "exercise": 0.0005,
+   "transfer_tax": 0.005,
+   "settlement": "physical"
+  },
+  "out": {
+   "capital": 1907.684,
+   "maxProfit": 81.316,
+   "maxLoss": 0.0,
+   "breakevens": [],
+   "pp": 1.0,
+   "pmax": null,
+   "exp": 81.31599999999608,
+   "annual": 46.359580578075125,
+   "locked": 81.316,
+   "margin": false,
+   "delta": 0.0,
+   "theta": 1.5906704424959905
+  }
+ },
+ {
+  "name": "ss",
+  "key": "short_straddle",
+  "strikes": {
+   "K1": 2000
+  },
+  "prices": [
+   150,
+   120
+  ],
+  "market": {
+   "spot": 2000,
+   "days": 40,
+   "vol": 0.4,
+   "rate": 0.3
+  },
+  "fees": null,
+  "out": {
+   "capital": null,
+   "maxProfit": 270.0000000000002,
+   "maxLoss": null,
+   "breakevens": [
+    1730.0,
+    2270.0
+   ],
+   "pp": 0.6949970362121408,
+   "pmax": 0.0,
+   "exp": 58.85969184956251,
+   "annual": null,
+   "locked": null,
+   "margin": true,
+   "delta": -0.24685127015961555,
+   "theta": 2.743705258389813
+  }
+ },
+ {
+  "name": "fly",
+  "key": "long_put_butterfly",
+  "strikes": {
+   "K1": 1800,
+   "K2": 2000,
+   "K3": 2200
+  },
+  "prices": [
+   40,
+   110,
+   240
+  ],
+  "market": {
+   "spot": 2000,
+   "days": 20,
+   "vol": 0.4,
+   "rate": 0.0
+  },
+  "fees": null,
+  "out": {
+   "capital": 60.0,
+   "maxProfit": 140.0,
+   "maxLoss": 60.0,
+   "breakevens": [
+    1860.0,
+    2140.0
+   ],
+   "pp": 0.5459416770755594,
+   "pmax": 0.0,
+   "exp": 18.025958441744624,
+   "annual": 348768377714.68896,
+   "locked": null,
+   "margin": false,
+   "delta": 0.007824545938292071,
+   "theta": 1.626034417927157
+  }
+ }
+]

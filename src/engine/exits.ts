@@ -1,0 +1,11 @@
+// کدام سود به زیان در گذشته بهتر بوده؟ یک ورود یکسان (روند صعودی)، خروج‌های متفاوت، پس از کارمزد.
+import { Series, clip, logRet, mean, ok, std } from "./math";
+export type ExitRow = { rr: number; n: number; win: number; mean: number; avgWin: number; avgLoss: number; days: number; t: number | null };
+export type ExitOut = { rows: ExitRow[]; trades: number; dates: number; from: string; best: number };
+export function runExits(H: Record<string, Series>, cost: number): ExitOut {
+  const RR = [1.5, 2, 3, 4, 5, 0], A = RR.map(() => ({ by: new Map<string, number[]>(), r: [] as number[], d: 0 })), MAX = 45; let from = "9", trades = 0;
+  for (const h of Object.values(H)) { const v = h.v, r = logRet(v); let a = 0, b = 0; for (let i = 0; i < v.length; i++) { a += v[i]; b += v[i]; if (i >= 50) a -= v[i - 50]; if (i >= 150) b -= v[i - 150]; if (i < 160 || i % 5 || i + 2 >= v.length || !(v[i] > a / 50 && a / 50 > b / 150)) continue; const w = r.slice(i - 59, i + 1).filter(ok); if (w.filter((x) => x === 0).length > 18) continue; const sd = clip(std(w) ?? 0, 0.004, 0.06), e = v[i + 1], d = 3.2 * sd; if (h.d[i] < from) from = h.d[i]; trades++;
+    RR.forEach((q, k) => { let x = NaN, j = i + 2, top = e, st = e * (1 - d); const end = Math.min(v.length - 1, i + 1 + MAX); for (; j <= end; j++) { if (v[j] <= st) { x = v[j] / e - 1; break; } if (q && v[j] >= e * (1 + q * d)) { x = v[j] / e - 1; break; } if (!q) { top = Math.max(top, v[j]); st = Math.max(st, top * (1 - d)); } } if (!ok(x)) { if (end < i + 1 + MAX) return; x = v[end] / e - 1; j = end; } x -= cost; A[k].r.push(x); A[k].d += j - i - 1; (A[k].by.get(h.d[i]) ?? A[k].by.set(h.d[i], []).get(h.d[i])!).push(x); }); } }
+  const rows = RR.map((rr, k): ExitRow => { const x = A[k].r, w = x.filter((y) => y > 0), l = x.filter((y) => y <= 0), D = [...A[k].by.values()].map((y) => mean(y)!), n = D.length / 9, s = std(D); return { rr, n: x.length, win: x.length ? w.length / x.length : 0, mean: mean(x) ?? 0, avgWin: mean(w) ?? 0, avgLoss: mean(l) ?? 0, days: x.length ? A[k].d / x.length : 0, t: n >= 4 && s ? mean(D)! / (s / Math.sqrt(n)) : null }; });
+  return { rows, trades, dates: A[0].by.size, from, best: rows.reduce((b, r) => (r.mean > b.mean ? r : b)).rr };
+}

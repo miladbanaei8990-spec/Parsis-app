@@ -5,5 +5,5 @@ export async function kvGet<T>(k: string): Promise<T | null> { try { const d = a
 export async function kvSet(k: string, v: unknown): Promise<void> { try { const d = await open(); await new Promise<void>((res, rej) => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); } catch { /* حافظه پر یا حالت خصوصی: فقط کش از دست می‌رود */ } }
 export function lsGet<T>(k: string, d: T): T { try { const s = localStorage.getItem("parsis." + k); return s ? (JSON.parse(s) as T) : d; } catch { return d; } }
 export function lsSet(k: string, v: unknown): void { localStorage.setItem("parsis." + k, JSON.stringify(v)); }
-export type Settings = { brsKey: string; equity: number; risk: number; profile: "conservative" | "balanced" | "aggressive"; horizon: "d" | "w" | "m" | "q" | "y"; fee: "high" | "low" };
-export const settings = (): Settings => ({ brsKey: "", equity: 10_000_000_000, risk: 0.01, profile: "balanced", horizon: "w", fee: "high", ...lsGet<Partial<Settings>>("settings", {}) });
+export type Settings = { brsKey: string; equity: number; risk: number; profile: "conservative" | "balanced" | "aggressive"; horizon: "d" | "w" | "m" | "q" | "y"; fee: "high" | "low"; wild: number; goal: number };
+export const settings = (): Settings => ({ brsKey: "", equity: 5_000_000_000, wild: 300_000_000, goal: 0.3, risk: 0.01, profile: "balanced", horizon: "w", fee: "high", ...lsGet<Partial<Settings>>("settings", {}) });

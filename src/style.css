@@ -81,3 +81,5 @@ body::before { content:""; position:fixed; inset:-20% -30%; z-index:-1; pointer-
 /* ---------- استراتژی من ---------- */
 .steps { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; } .steps li { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-radius:12px; background:#ffffff08; line-height:1.75; } .steps li > i { flex:none; width:24px; height:24px; border-radius:50%; display:grid; place-items:center; font-style:normal; font-size:13px; font-weight:700; background:#ffffff14; } .steps li.ok > i { background:var(--up); color:#06251a; } .steps li.now > i { background:var(--gold); color:#2a2005; } .steps li.no > i { background:var(--dn); color:#2b070c; } .steps b { display:block; } .steps small { color:var(--muted); }
 .zc svg { width:100%; height:auto; } .ztest { border-top:1px solid #ffffff14; padding:12px 0 4px; } .ztest:first-of-type { border-top:0; }
+
+progress { width:100%; height:8px; accent-color:var(--gold); margin:6px 0 10px; } .stack { display:grid; gap:10px; margin-top:14px; }

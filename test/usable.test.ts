@@ -1,0 +1,2 @@
+import { expect, it } from "vitest"; import { usable } from "../src/data/market";
+it("بازه قابل استفاده: بلندترین بازه اخیر با سه‌چهارم داده", () => { const L = Array.from({ length: 240 }, (_, i) => String(i).padStart(3, "0")); expect(usable(L, () => true).length).toBe(240); expect(usable(L, () => false)).toEqual([]); const half = usable(L, (d) => +d >= 120); expect(half.length).toBe(160); expect(half[half.length - 1]).toBe("239"); expect(usable(L, (d) => +d >= 200)).toEqual([]); expect(usable(L, (d) => +d % 10 !== 0).length).toBe(240); });

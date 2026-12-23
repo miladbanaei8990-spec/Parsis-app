@@ -1,0 +1,12 @@
+name: Probe data sources
+on: { push: { branches: [probe-alerts] } }
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: |
+          for u in "https://Api.BrsApi.ir/Tsetmc/AllSymbols.php" "https://brsapi.ir/" "https://cdn.tsetmc.com/api/MarketData/GetMarketOverview/1" "https://web.push.apple.com/" ; do
+            curl -s -m 25 -o /tmp/o -w "$u -> %{http_code} %{time_total}s %{errormsg}\n" "$u" || true; head -c 160 /tmp/o 2>/dev/null; echo; rm -f /tmp/o
+          done

@@ -15,6 +15,7 @@ import { HopOut, hopMoves } from "../engine/hop";
 import { Done, Item as PItem, Plan, Rec, fundTurns, makePlan, outcome, planDay, regime, toSync } from "../engine/plan";
 import { TRUST } from "../engine/allocate";
 import { cloud, sync } from "./cloud";
+import { FLine, Fill, apply, levelsNow, linesOf, realized, undo } from "../engine/fills";
 import { Stocks, pickUniverse, screen } from "../engine/stocks";
 import { overlay, scan } from "../engine/strategies";
 import type { Opt, Position } from "../engine/types";
@@ -118,21 +119,44 @@ export async function overlays() {
 // ---------- دارایی من ----------
 export const positions = () => lsGet<Position[]>("positions", []); const savePos = (p: Position[]) => lsSet("positions", p);
 export const cash = (v?: number) => { if (v !== undefined) { if (!Number.isFinite(v)) throw new Error("مبلغ نقد نامعتبر است"); lsSet("cash", v); } return lsGet("cash", 0); };
-const fee = (k: Position["kind"], side: number) => (k === "option" ? 0.001 : FEES[k === "stock" ? "stock" : "etf"][side > 0 ? "buy" : "sell"]);
+const fee = (k: string, side: number, cls?: string) => (k === "option" ? 0.001 : k === "fund" && cls ? fundFee(cls, settings().fee)[side > 0 ? "buy" : "sell"] : FEES[k === "stock" ? "stock" : "etf"][side > 0 ? "buy" : "sell"]), feeOf = (k: string, c: string | undefined, side: number) => fee(k, side, c);
 export function addPosition(d: { symbol: string; kind: Position["kind"]; side: 1 | -1; qty: number; price: number; stop: Num; target: Num; note: string; use_cash: boolean }) {
   const symbol = M.norm(d.symbol); if (!symbol || !(d.qty > 0) || !(d.price > 0)) throw new Error("نماد، تعداد و قیمت را کامل و مثبت وارد کن"); if (d.side < 0 && d.kind !== "option") throw new Error("فروش بدون دارایی فقط برای آپشن ثبت می‌شود");
   const size = d.kind === "option" ? 1000 : 1, all = positions(); savePos([...all, { id: Date.now(), symbol, kind: d.kind, side: d.side, qty: d.qty, size, price: d.price, opened: M.today(), stop: d.stop, target: d.target, note: d.note.slice(0, 300), status: "open" }]); if (d.use_cash) cash(cash() - d.side * d.qty * size * d.price * (1 + d.side * fee(d.kind, d.side)));
 }
-export const editPosition = (id: number, d: Partial<Pick<Position, "stop" | "target">>) => savePos(positions().map((p) => (p.id === id ? { ...p, ...d } : p)));
-export function closePosition(id: number, price: number) { const p = positions().find((x) => x.id === id); if (!p || !(price >= 0)) throw new Error("قیمت نامعتبر است"); const s = -p.side; savePos(positions().map((x) => (x.id === id ? { ...x, status: "closed", close_price: price, closed: M.today() } : x))); cash(cash() - s * p.qty * p.size * price * (1 + s * fee(p.kind, s))); }
+export const editPosition = (id: number, d: Partial<Pick<Position, "stop" | "target" | "qty" | "price">>) => savePos(positions().map((p) => (p.id === id ? { ...p, ...d } : p)));
+export function closePosition(id: number, price: number) { const p = positions().find((x) => x.id === id); if (!p || !(price >= 0)) throw new Error("قیمت نامعتبر است"); const s = -p.side; savePos(positions().map((x) => (x.id === id ? { ...x, status: "closed", close_price: price, closed: M.today() } : x))); cash(cash() - s * p.qty * p.size * price * (1 + s * fee(p.kind, s, p.cls))); }
 export const deletePosition = (id: number) => savePos(positions().filter((x) => x.id !== id));
-export const backup = () => JSON.stringify({ app: "parsis", v: 1, at: new Date().toISOString(), positions: positions(), cash: cash(), equity: settings().equity, risk: settings().risk });
-export function restore(t: string) { const j = JSON.parse(t); if (j.app !== "parsis" || !Array.isArray(j.positions)) throw new Error("این فایل پشتیبان پارسیس نیست"); savePos(j.positions); cash(Number(j.cash) || 0); lsSet("settings", { ...settings(), equity: Number(j.equity) || 1e10, risk: Number(j.risk) || 0.01 }); }
+export const backup = () => JSON.stringify({ app: "parsis", v: 1, at: new Date().toISOString(), fills: fills(), positions: positions(), cash: cash(), equity: settings().equity, risk: settings().risk });
+export function restore(t: string) { const j = JSON.parse(t); if (j.app !== "parsis" || !Array.isArray(j.positions)) throw new Error("این فایل پشتیبان پارسیس نیست"); savePos(j.positions); lsSet("fills", Array.isArray(j.fills) ? j.fills : []); cash(Number(j.cash) || 0); lsSet("settings", { ...settings(), equity: Number(j.equity) || 1e10, risk: Number(j.risk) || 0.01 }); }
+
+// ---------- تیک «انجام دادم» ----------
+export const fills = () => lsGet<Fill[]>("fills", []);
+const now = (p: Plan): Plan => ({ ...p, levels: levelsNow(p.levels, p.at, fills(), positions()) });
+/** بعد از ثبت یا ویرایش خودم، برنامه امروز همان می‌ماند و از نو ساخته نمی‌شود؛ فقط هشدارها به‌روز می‌شوند */
+async function keepPlan() { const c = await kvGet<Saved>("plan:cur"); if (!c) return; await kvSet("plan:cur", { ...c, stamp: planStamp() }); void sync(toSync(now(c.plan))).catch(() => undefined); }
+export const fillOf = (p: Plan, i: PItem) => fills().find((x) => x.plan === p.at && x.item === i.id);
+export const restFills = (p: Plan) => fills().filter((x) => x.day === M.today() && x.plan !== p.at);
+/** پیش‌فرض: قیمت همین لحظه؛ بعد قابل ویرایش است */
+export async function fill(p: Plan, i: PItem): Promise<string | null> {
+  if (fillOf(p, i)) return null; const m = await M.market().catch(() => null), last = m?.rows.find((r) => r.symbol === i.symbol)?.last, L = linesOf(i, last), all = positions(); let msg: string | null = null, c = cash();
+  if (!all.length && c === 0) { c = settings().equity; msg = `نقد اولیه سبد ${c.toLocaleString("fa-IR")} ریال (سرمایه تنظیمات) گرفته شد. اگر درست نیست، در «دارایی من»، «نقد» عوضش کن.`; }
+  const r = apply({ P: all, cash: c }, L, feeOf, M.today(), i.stop, i.target, i.title), ins = p.levels.find((l) => l.id === i.id)?.ins, up = i.side === 1, guard = i.act === "option" && i.side && i.stop !== null && i.target !== null ? { symbol: i.symbol, ins, dn: up ? i.stop : i.target, up: up ? i.target : i.stop, short: !up, near: i.near } : undefined;
+  commit(r.b, [...fills(), { id: Math.max(Date.now(), ...fills().map((x) => x.id + 1)), day: M.today(), plan: p.at, item: i.id, act: i.act, title: i.title, lines: L, before: r.before, after: r.after, cash: r.cash, stop: i.stop, target: i.target, near: i.near, ins, guard }]); await keepPlan();
+  return msg ?? (r.b.cash < -1 ? "نقد سبد منفی شد؛ مقدار نقد واقعی‌ات را در «دارایی من» درست کن." : null);
+}
+const commit = (b: { P: Position[]; cash: number }, F: Fill[]) => { savePos(b.P); cash(b.cash); lsSet("fills", F.slice(-400)); };
+export async function editFill(id: number, v: { qty: number; price: number }[]): Promise<void> { const F = fills(), x = F.find((q) => q.id === id); if (!x) throw new Error("این ثبت پیدا نشد."); const L = x.lines.map((l, k): FLine => ({ ...l, qty: v[k].qty, price: v[k].price })), cur = positions().find((p) => p.id === x.after[0]?.id), r = apply(undo({ P: positions(), cash: cash() }, x), L, feeOf, x.day, cur?.stop ?? x.stop, cur?.target ?? x.target, x.title); commit(r.b, F.map((q) => (q.id === id ? { ...x, lines: L, before: r.before, after: r.after, cash: r.cash } : q))); await keepPlan(); }
+export async function dropFill(id: number): Promise<void> { const x = fills().find((q) => q.id === id); if (!x) return; commit(undo({ P: positions(), cash: cash() }, x), fills().filter((q) => q.id !== id)); await keepPlan(); }
+/** ویرایش از «دارایی من»: اگر از تیک آمده، نقد هم اصلاح می‌شود */
+export const fromFill = (posId: number) => fills().find((x) => x.act !== "sell" && x.after.some((a) => a.id === posId));
+export async function editHold(id: number, d: Partial<Pick<Position, "stop" | "target" | "qty" | "price">>): Promise<void> { editPosition(id, d); await keepPlan(); }
+export const closed = () => positions().filter((p) => p.status === "closed").map((p) => ({ ...p, pnl: realized(p, feeOf) })).sort((a, b) => ((a.closed ?? "") < (b.closed ?? "") ? 1 : -1));
 
 export type Hold = Position & { name?: string; current: Num; value: Num; pnl: Num; pnl_pct: Num; weight: Num; days_left?: number; itm?: boolean };
 export async function holdings() {
   const P = positions().filter((p) => p.status === "open"), m = P.length ? await M.market() : null, q = new Map(m?.rows.map((r) => [r.symbol, r])), O = P.some((p) => p.kind === "option") ? new Map((await options().catch(() => [] as Opt[])).map((o) => [o.symbol, o])) : new Map<string, Opt>(); let total = cash();
-  const rows: Hold[] = P.map((p) => { const o = O.get(p.symbol), r = q.get(p.symbol), cur = p.kind === "option" ? (o ? (p.side > 0 ? o.bid : o.ask) ?? o.premium : null) : r?.last ?? null, k = p.qty * p.size, value = cur === null ? null : p.side * k * cur, pnl = cur === null ? null : p.side * k * (cur - p.price) - k * p.price * fee(p.kind, p.side); total += value ?? 0; return { ...p, name: r?.name, current: cur, value, pnl, pnl_pct: pnl === null ? null : pnl / (k * p.price), weight: null, days_left: o?.days_left, itm: o ? (o.kind === "call") === o.spot > o.strike : undefined }; });
+  const rows: Hold[] = P.map((p) => { const o = O.get(p.symbol), r = q.get(p.symbol), cur = p.kind === "option" ? (o ? (p.side > 0 ? o.bid : o.ask) ?? o.premium : null) : r?.last ?? null, k = p.qty * p.size, value = cur === null ? null : p.side * k * cur, pnl = cur === null ? null : p.side * k * (cur - p.price) - k * p.price * fee(p.kind, p.side, p.cls); total += value ?? 0; return { ...p, name: r?.name, current: cur, value, pnl, pnl_pct: pnl === null ? null : pnl / (k * p.price), weight: null, days_left: o?.days_left, itm: o ? (o.kind === "call") === o.spot > o.strike : undefined }; });
   for (const r of rows) r.weight = r.value !== null && total ? r.value / total : null; return { rows, cash: cash(), total, pnl: rows.reduce((s, r) => s + (r.pnl ?? 0), 0), missing: rows.filter((r) => r.current === null).map((r) => r.symbol) };
 }
 export type Holdings = Awaited<ReturnType<typeof holdings>>;
@@ -164,11 +188,11 @@ export const isLev = (s: string) => LEVERAGED.has(s);
 
 // ---------- برنامه روز ----------
 type Saved = { stamp: string; plan: Plan };
-const planStamp = () => { const { day, min } = tehran(), z = settings(), P = positions().filter((p) => p.status === "open"); return JSON.stringify([planDay(day, min), P.map((p) => [p.id, p.qty, p.stop, p.target]), cash(), z.equity, z.risk, z.profile, z.horizon, z.fee]); };
+const planStamp = () => { const { day, min } = tehran(), z = settings(), P = positions().filter((p) => p.status === "open"); return JSON.stringify([2, planDay(day, min), P.map((p) => [p.id, p.qty, p.stop, p.target]), cash(), z.equity, z.risk, z.profile, z.horizon, z.fee]); };
 let building: Promise<Plan> | null = null;
 /** برنامه هر روز یک بار ساخته می‌شود و تا آخر آن روز ثابت می‌ماند، مگر دارایی یا تنظیمات عوض شود یا خودت تازه‌اش کنی */
 export async function plan(force = false): Promise<Plan> {
-  const c = await kvGet<Saved>("plan:cur"); if (!force && c?.stamp === planStamp()) { void sync(toSync(c.plan)).catch(() => undefined); return c.plan; }
+  const c = await kvGet<Saved>("plan:cur"); if (!force && c?.stamp === planStamp()) { void sync(toSync(now(c.plan))).catch(() => undefined); return c.plan; }
   return (building ??= makeToday().finally(() => { building = null; }));
 }
 async function makeToday(): Promise<Plan> {
@@ -181,14 +205,14 @@ async function makeToday(): Promise<Plan> {
   await kvSet("plan:cur", { stamp: planStamp(), plan: p } satisfies Saved);
   // ثبت برای کارنامه: فقط خریدهایی که حد ضرر و هدف دارند، هر نماد یک بار در روز، بدون پاک شدن
   const R = (await kvGet<Rec[]>("plans")) ?? [], seen = new Set(R.map((x) => x.day + x.s)); for (const i of p.items) if (i.act === "buy" && i.stop && i.target && !seen.has(p.day + i.symbol)) R.push({ day: p.day, s: i.symbol, stop: i.stop / i.ref - 1, target: i.target / i.ref - 1, hold: i.hold, ev: i.ev }); await kvSet("plans", R.slice(-600));
-  void sync(toSync(p)).catch(() => undefined); return p;
+  void sync(toSync(now(p))).catch(() => undefined); return p;
 }
 export async function planRecord(): Promise<Done[]> { const R = (await kvGet<Rec[]>("plans")) ?? []; if (!R.length) return []; const h = { ...(await funds()).hist, ...(await stocks()).hist }, today = M.today(); return R.filter((r) => r.day < today).map((r) => outcome(r, h[r.s])).filter((x): x is Done => !!x).reverse(); }
 
 // ---------- پایش زنده داخل اپ ----------
 export const watch = { at: 0, count: 0, error: false };
 export async function watchTick(): Promise<Ev[]> {
-  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (!c || [4, 5].includes(t.dow)) return []; const L = c.plan.levels.filter((l) => t.min >= l.from && t.min <= l.till && (c.plan.day === t.day || l.id.startsWith("pos:"))); watch.count = L.length; if (!L.length) return [];
+  const t = tehran(), c = await kvGet<Saved>("plan:cur"); if (!c || [4, 5].includes(t.dow)) return []; const L = now(c.plan).levels.filter((l) => t.min >= l.from && t.min <= l.till && (c.plan.day === t.day || l.id.startsWith("pos:"))); watch.count = L.length; if (!L.length) return [];
   let q: Map<string, number>; try { q = await M.quotes(L.map((l) => ({ s: l.s, ins: l.ins }))); watch.at = Date.now(); watch.error = false; } catch { watch.error = true; return []; }
   const S = lsGet<{ d: string; k: string[] }>("sent", { d: "", k: [] }), sent = new Set(S.d === t.day ? S.k : []), out = L.flatMap((l) => fresh(check(l, q.get(l.s) ?? 0, t.min), sent)); if (out.length) { lsSet("sent", { d: t.day, k: [...sent] });
     // اگر پایش ابری وصل است اعلان گوشی را همان می‌فرستد؛ اینجا فقط داخل اپ نشان می‌دهیم تا دوبار نیاید

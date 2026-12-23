@@ -7,4 +7,4 @@ export type Tape = { power: Num; per_buy: Num; per_sell: Num; real_net: Num; rea
 export type Opt = { symbol: string; underlying: string; kind: Kind; strike: number; expiry: string; days_left: number; size: number; bid: Num; ask: Num; bidVol: Num; askVol: Num; value: number; oi: number; last: number;
   spot: number; uaAsk: Num; uaBlocked: boolean; ins?: string; etf: boolean; premium: Num; iv: Num; delta: Num };
 export type Block = { name: string; v: Num; why: string };
-export type Position = { id: number; symbol: string; kind: "stock" | "gold" | "fund" | "option"; side: 1 | -1; qty: number; size: number; price: number; opened: string; stop: Num; target: Num; note: string; status: "open" | "closed"; close_price?: number; closed?: string };
+export type Position = { id: number; symbol: string; kind: "stock" | "gold" | "fund" | "option"; cls?: string; side: 1 | -1; qty: number; size: number; price: number; opened: string; stop: Num; target: Num; note: string; status: "open" | "closed"; close_price?: number; closed?: string };

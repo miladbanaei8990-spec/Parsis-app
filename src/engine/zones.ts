@@ -5,29 +5,33 @@
 import { Num, mean, std } from "./math";
 export type Bars = { d: string[]; o: number[]; h: number[]; l: number[]; c: number[] };
 export type ZKind = "near" | "origin"; export type Zone = { kind: ZKind; lo: number; hi: number; from: number; to: number; brk: number; level: number; stop: number; targets: number[]; both: boolean };
-export type Scale = { major: number; minor: number }; export const DAILY: Scale = { major: 3, minor: 1.2 }, HOURLY: Scale = { major: 6.5, minor: 2.4 }, FIVE: Scale = { major: 4, minor: 1.5 };
+export type Scale = { major: number; minor: number }; export const DAILY: Scale = { major: 3, minor: 1.2 }, HOURLY: Scale = { major: 2.5, minor: 1.2 }, FIVE: Scale = { major: 3, minor: 1.2 };
 export const ZLIFE = 120, BUF = 0.35;
 export const flip = (b: Bars): Bars => ({ d: b.d, o: b.o.map((x) => 1 / x), h: b.l.map((x) => 1 / x), l: b.h.map((x) => 1 / x), c: b.c.map((x) => 1 / x) });
 export const cut = (b: Bars, a: number, z = b.d.length): Bars => ({ d: b.d.slice(a, z), o: b.o.slice(a, z), h: b.h.slice(a, z), l: b.l.slice(a, z), c: b.c.slice(a, z) });
 /** دامنه معمول هر کندل به نسبت قیمت، میانگین ۲۰ کندل */
 export function atr(b: Bars): number[] { const n = b.c.length, out = new Array<number>(n).fill(0); let s = 0; const q: number[] = []; for (let i = 0; i < n; i++) { const p = i ? b.c[i - 1] : b.o[i], tr = (Math.max(b.h[i], p) - Math.min(b.l[i], p)) / p; q.push(tr); s += tr; if (q.length > 20) s -= q.shift()!; out[i] = Math.max(1e-4, s / q.length); } return out; }
 type Piv = { i: number; p: number; up: boolean; at: number };
-/** پیوت‌ها: چرخش وقتی قطعی است که قیمت k برابر دامنه معمول از آن دور شده باشد؛ at = کندلی که قطعی شد */
+/** کندل نزولی اول سقفش را زده بعد کفش را؛ صعودی برعکس */
+const bear = (b: Bars, i: number) => b.c[i] < b.o[i];
+/** پیوت‌ها: چرخش وقتی قطعی است که قیمت k برابر دامنه معمول از آن دور شده باشد؛ at = کندلی که قطعی شد. یک کندل بلند می‌تواند هم سقف و هم کف باشد */
 function pivots(b: Bars, A: number[], k: number): Piv[] {
-  const out: Piv[] = []; let dir = 0, hi = 0, lo = 0; for (let i = 1; i < b.c.length; i++) { const w = k * A[i];
-    if (dir >= 0 && b.h[i] > b.h[hi]) hi = i; if (dir <= 0 && b.l[i] < b.l[lo]) lo = i;
-    if (dir >= 0 && i > hi && b.l[i] < b.h[hi] * (1 - w)) { out.push({ i: hi, p: b.h[hi], up: true, at: i }); dir = -1; lo = i; for (let q = hi + 1; q <= i; q++) if (b.l[q] < b.l[lo]) lo = q; }
-    else if (dir <= 0 && i > lo && b.h[i] > b.l[lo] * (1 + w)) { out.push({ i: lo, p: b.l[lo], up: false, at: i }); dir = 1; hi = i; for (let q = lo + 1; q <= i; q++) if (b.h[q] > b.h[hi]) hi = q; } }
-  return out;
+  const out: Piv[] = []; let dir = 0, hi = 0, lo = 0; const step = (i: number, up: boolean) => { const w = k * A[i];
+    if (up) { if (dir <= 0 && b.h[i] > b.l[lo] * (1 + w)) { out.push({ i: lo, p: b.l[lo], up: false, at: i }); dir = 1; hi = i; } else if (dir >= 0 && b.h[i] > b.h[hi]) hi = i; }
+    else if (dir >= 0 && b.l[i] < b.h[hi] * (1 - w)) { out.push({ i: hi, p: b.h[hi], up: true, at: i }); dir = -1; lo = i; } else if (dir <= 0 && b.l[i] < b.l[lo]) lo = i; };
+  for (let i = 1; i < b.c.length; i++) { const d = bear(b, i); step(i, d); step(i, !d); } return out;
 }
-/** همه محدوده‌های صعودی. brk: کندل شکست؛ محدوده از کندل بعد از آن قابل معامله است */
+/** سقف‌های معتبر: چرخش کوچکی که بعدش قیمت دست‌کم major برابر دامنه معمول افت کرده، پیش از آنکه خودش رد شود */
+function tops(b: Bars, A: number[], m: Piv[], major: number): Piv[] { const out: Piv[] = []; for (const x of m) if (x.up) for (let i = bear(b, x.i) ? x.i : x.i + 1; i < b.c.length; i++) { if (i > x.at && b.h[i] > x.p) break; if (b.l[i] < x.p * (1 - major * A[i])) { out.push({ ...x, at: Math.max(i, x.at) }); break; } } return out.sort((a, c) => a.at - c.at); }
+/** همه محدوده‌های صعودی. brk: کندل شکست (رد شدن سایه کافی است)؛ محدوده از کندل بعد از آن قابل معامله است.
+ *  اگر بین کف و شکست اصلاحی نباشد، خود کف محدوده است و هر دو نقش را دارد؛ سقفش از دوسوم راه کف تا سقف شکسته بالاتر نمی‌رود. */
 export function zones(b: Bars, sc: Scale = DAILY): Zone[] {
-  const A = atr(b), M = pivots(b, A, sc.major), m = pivots(b, A, sc.minor), out: Zone[] = []; let k = 0, open: Piv[] = []; const old: Piv[] = [];
-  for (let t = 1; t < b.c.length; t++) { while (k < M.length && M[k].at <= t) { if (M[k].up) { open.push(M[k]); old.push(M[k]); } k++; }
-    const hit = open.filter((x) => b.c[t] > x.p); if (!hit.length) continue; open = open.filter((x) => b.c[t] <= x.p); const H = hit.reduce((a, x) => (x.i > a.i ? x : a)); // آخرین سقف مهمی که شکست
-    let L = H.i + 1; for (let q = H.i + 1; q <= t; q++) if (b.l[q] < b.l[L]) L = q; const C: [number, number][] = []; for (let q = 1; q < m.length; q++) { const h = m[q - 1], l = m[q]; if (h.up && !l.up && h.i > L && l.at <= t && l.p > b.l[L]) C.push([h.i, l.i]); } if (!C.length) continue;
-    const make = (kind: ZKind, [f, z]: [number, number], both: boolean) => { const hi = b.h[f], lo = b.l[z], stop = lo * (1 - BUF * A[t]); if (!(hi > lo) || (hi + lo) / 2 >= H.p * 0.99) return; out.push({ kind, lo, hi, from: f, to: z, brk: t, level: H.p, stop, both, targets: [H.p, ...old.filter((x) => x.p > H.p * 1.01).map((x) => x.p)].sort((x, y) => x - y) }); };
-    make("near", C[C.length - 1], C.length === 1); if (C.length > 1) make("origin", C[0], false); }
+  const A = atr(b), m = pivots(b, A, sc.minor), M = tops(b, A, m, sc.major), out: Zone[] = []; let k = 0, open: Piv[] = []; const old: Piv[] = [];
+  for (let t = 1; t < b.c.length; t++) { while (k < M.length && M[k].at < t) { open.push(M[k]); old.push(M[k]); k++; }
+    const hit = open.filter((x) => b.h[t] > x.p); if (!hit.length) continue; open = open.filter((x) => b.h[t] <= x.p); const H = hit.reduce((a, x) => (x.i > a.i ? x : a)); // آخرین سقف مهمی که شکست
+    let L = bear(b, H.i) ? H.i : H.i + 1; for (let q = L + 1; q <= t; q++) if (b.l[q] < b.l[L]) L = q; if (L >= t) continue; const C: [number, number][] = []; let pre = -1; for (let q = 0; q < m.length; q++) { const h = m[q - 1], l = m[q]; if (l.up && l.i > H.i && l.i < L) pre = l.i; if (h?.up && !l.up && h.i > L && l.at <= t && l.p > b.l[L]) C.push([h.i, l.i]); }
+    const make = (kind: ZKind, f: number, z: number, both: boolean, hi = b.h[f]) => { const lo = b.l[z], stop = lo * (1 - BUF * A[t]); if (!(hi > lo) || hi >= H.p * 0.997) return; out.push({ kind, lo, hi, from: f, to: z, brk: t, level: H.p, stop, both, targets: [H.p, ...old.filter((x) => x.p > H.p * 1.01).map((x) => x.p)].sort((x, y) => x - y) }); };
+    if (C.length) { make("near", ...C[C.length - 1], C.length === 1); if (C.length > 1) make("origin", ...C[0], false); } else { const lo = b.l[L]; let f = pre >= 0 ? pre : Math.max(H.i, L - 1); if (pre < 0) while (f > H.i && b.h[f] < lo * (1 + 1.2 * A[t])) f--; make("near", f, L, true, Math.min(b.h[f], lo + (2 / 3) * (H.p - lo))); } }
   return out;
 }
 /** هدف اول: سقف موجی که بعد از شکست ساخته شد و قیمت از آن به محدوده برگشت (peak)، نه سقف قدیمی شکسته‌شده.
@@ -39,15 +43,15 @@ export function live(b: Bars, ref: number, sc: Scale = DAILY, far = 0.1): Live[]
   const n = b.c.length, out: Live[] = []; for (const z of zones(b, sc)) { if (n - 1 - z.brk > ZLIFE) continue; let peak = b.h[z.brk], touched: number | null = null, dead = false; for (let i = z.brk + 1; i < n && !dead; i++) { if (b.c[i] < z.stop) dead = true; if (touched === null) { if (b.l[i] <= z.hi) touched = i; else peak = Math.max(peak, b.h[i]); } else if (b.h[i] >= z.hi + 0.5 * (peak - z.hi)) dead = true; } if (dead || ref <= z.stop) continue;
     const dist = ref / z.hi - 1; if (dist > far || (touched !== null && dist > 0.04)) continue; const mid = (z.hi + z.lo) / 2, entry = Math.min(ref, mid), g = goals(z, entry, peak); out.push({ z, state: dist <= 0 ? "in" : "wait", dist, entry, peak, touched, risk: 1 - z.stop / entry, ...g }); }
   // چند شکست پشت هم گاهی یک محدوده را تکرار می‌کند؛ تازه‌ترین می‌ماند
-  return out.reverse().filter((x, i, a) => a.findIndex((y) => Math.abs(y.z.hi / x.z.hi - 1) < 0.01 && Math.abs(y.z.lo / x.z.lo - 1) < 0.01) === i).sort((x, y) => x.dist - y.dist);
+  return out.reverse().filter((x, i, a) => a.findIndex((y) => Math.abs(y.z.lo / x.z.lo - 1) < 0.004) === i).sort((x, y) => x.dist - y.dist);
 }
 // ---------- تأیید در تایم پایین ----------
 export type Conf = { s: "none" | "broke" | "go" | "gone"; text: string; z: Zone | null };
 /** b: کندل‌های ۵ دقیقه (صعودی؛ برای نزولی وارونه بده). بعد از رسیدن به محدوده بزرگ باید همان الگو تکرار شود */
 export function confirm(b: Bars, big: { hi: number; stop: number }): Conf {
   const n = b.c.length; let t0 = -1; for (let i = 0; i < n; i++) if (b.l[i] <= big.hi) { t0 = i; break; } if (t0 < 0) return { s: "none", text: "قیمت هنوز وارد محدوده نشده", z: null }; let low = t0; for (let i = t0; i < n; i++) if (b.l[i] < b.l[low]) low = i; if (b.c[n - 1] < big.stop) return { s: "gone", text: "محدوده شکست؛ معامله باطل است", z: null };
-  const Z = zones(b, FIVE).filter((z) => z.brk > low && z.from >= low && b.l[z.to] <= big.hi * 1.02), z = Z.filter((x) => x.brk === Z[Z.length - 1]?.brk)[0]; if (!z) return { s: "none", text: "در محدوده است؛ هنوز سقف کوچکی در ۵ دقیقه نشکسته", z: null };
-  let back = -1; for (let i = z.brk + 1; i < n; i++) { if (b.c[i] < z.stop) return { s: "none", text: "الگوی ۵ دقیقه باطل شد؛ منتظر الگوی بعدی باش", z: null }; if (back < 0 && b.l[i] <= z.hi) back = i; } const p = b.c[n - 1];
+  const Z = zones(b, FIVE).filter((z) => z.brk > low && z.to >= low && b.l[z.to] <= big.hi * 1.02), z = Z.filter((x) => x.brk === Z[Z.length - 1]?.brk)[0]; if (!z) return { s: "none", text: "در محدوده است؛ هنوز سقف کوچکی در ۵ دقیقه نشکسته", z: null };
+  let back = -1; for (let i = z.brk + 1; i < n; i++) { if (b.c[i] < z.stop) return { s: "none", text: "الگوی ۵ دقیقه باطل شد؛ منتظر الگوی بعدی باش", z: null }; if (back < 0 && b.l[i] <= z.hi) back = i; } const p = b.c[n - 1]; if (p > big.hi * 1.02 && back < 0) return { s: "gone", text: "قیمت از محدوده بزرگ دور شد؛ دنبالش نرو", z };
   return back < 0 ? { s: "broke", text: "سقف ۵ دقیقه شکست؛ منتظر برگشت به محدوده کوچک باش", z } : p <= z.hi * 1.01 ? { s: "go", text: "الگو در ۵ دقیقه کامل شد؛ وقت بررسی ورود است", z } : { s: "gone", text: "ورود ۵ دقیقه انجام شد و قیمت دور شده؛ دنبالش نرو", z };
 }
 // ---------- ساخت کندل ----------
@@ -71,8 +75,8 @@ export type ZTest = { rows: ZRow[]; from: string; to: string; stocks: number };
  *  پایه: خرید همه سهم‌ها در همان روز با همان حد ضرر (چند برابر نوسان خود سهم) و همان هدف‌ها. */
 export function zoneTest(H: Record<string, Bars>, cost: number): ZTest {
   type T = { d: string; kind: ZKind; mode: ZMode; k: number; a: number; z: number } & Res; const S = Object.values(H).filter((b) => b.c.length > 160).map((b) => ({ b, A: atr(b), ix: new Map(b.d.map((d, i) => [d, i])) })), all: T[] = []; let from = "9", to = "";
-  for (const { b, A } of S) { if (b.d[100] < from) from = b.d[100]; if (b.d[b.d.length - 1] > to) to = b.d[b.d.length - 1]; const Z = zones(b); for (const z of Z) { if (z.brk < 60) continue; let peak = b.h[z.brk]; const mid = (z.hi + z.lo) / 2, n = b.c.length; let touch = -1, doneL = false, doneC = false;
-      const put = (mode: ZMode, i: number, e: number) => { if (!buyable(b, i, A[i - 1])) return; const g = goals(z, e, peak); if (!worth(e, z.stop, g.t1, g.t2, cost).ok) return; const x = trade(b, i, e, z.stop, g.t1, g.t2, cost); if (x && 1 - z.stop / e > 0.006) all.push({ d: b.d[i], kind: z.kind, mode, k: (1 - z.stop / e) / A[i - 1], a: g.rr1, z: g.rr2, ...x }); };
+  for (const { b, A } of S) { if (b.d[100] < from) from = b.d[100]; if (b.d[b.d.length - 1] > to) to = b.d[b.d.length - 1]; const Z = zones(b), used = { limit: new Set<number>(), conf: new Set<number>() }; for (const z of Z) { if (z.brk < 60) continue; let peak = b.h[z.brk]; const mid = (z.hi + z.lo) / 2, n = b.c.length; let touch = -1, doneL = false, doneC = false;
+      const put = (mode: ZMode, i: number, e: number) => { if (used[mode].has(z.to) || !buyable(b, i, A[i - 1])) return; const g = goals(z, e, peak); if (!worth(e, z.stop, g.t1, g.t2, cost).ok) return; const x = trade(b, i, e, z.stop, g.t1, g.t2, cost); if (x && 1 - z.stop / e > 0.006) used[mode].add(z.to), all.push({ d: b.d[i], kind: z.kind, mode, k: (1 - z.stop / e) / A[i - 1], a: g.rr1, z: g.rr2, ...x }); };
       for (let i = z.brk + 1; i < n && i <= z.brk + ZLIFE && !(doneL && doneC); i++) { if (touch < 0) { if (b.l[i] <= z.hi) touch = i; else { peak = Math.max(peak, b.h[i]); continue; } } if (b.o[i] <= z.stop) break; if (!doneL && b.l[i] <= mid) { doneL = true; put("limit", i, Math.min(b.o[i], mid)); } if (b.c[i] < z.stop) break; if (!doneL && b.h[i] >= peak && i > touch) doneL = true;
         if (!doneC && i > touch && b.c[i] > b.h[i - 1] && i + 1 < n) { doneC = true; const e = b.o[i + 1]; if (e > z.stop * 1.006 && e < peak * 0.985 && e / b.c[i] - 1 < 0.028) put("conf", i + 1, e); } if (i - touch > 15) doneC = true; if (doneC && i - touch > 40) break; } } }
   const base = (x: T): number => { const o: number[] = []; for (const s of S) { const i = s.ix.get(x.d); if (i === undefined || !buyable(s.b, i, s.A[i - 1])) continue; const e = s.b.o[i], d = x.k * s.A[i - 1]; if (!(e > 0) || d >= 0.6) continue; const y = trade(s.b, i, e, e * (1 - d), e * (1 + x.a * d), e * (1 + x.z * d), cost); if (y) o.push(y.r); } return mean(o) ?? 0; };
@@ -86,3 +90,8 @@ export function view(x: Live, d: string[], dir: 1 | -1): View { const p = (v: nu
 export const withRef = (b: Bars, ref: number): Bars => (Math.abs(ref / b.c[b.c.length - 1] - 1) < 1e-6 ? b : { d: [...b.d, "now"], o: [...b.o, ref], h: [...b.h, ref], l: [...b.l, ref], c: [...b.c, ref] });
 export function look(b0: Bars, ref: number, both: boolean, sc: Scale = DAILY, far = 0.1): View[] { const b = withRef(b0, ref), up = live(b, ref, sc, far).map((x) => view(x, b.d, 1)); return both ? [...up, ...live(flip(b), 1 / ref, sc, far).map((x) => view(x, b.d, -1))] : up; }
 export const scanZones = (L: { s: string; b: Bars; ref: number; opt: boolean }[]): { s: string; v: View }[] => L.flatMap((x) => (x.b.c.length < 80 || !(x.ref > 0) || x.b.h.slice(-20).filter((h, i) => h === x.b.l[x.b.l.length - 20 + i]).length > 7 ? [] : look(x.b, x.ref, x.opt).map((v) => ({ s: x.s, v }))));
+/** محدوده‌های قبلی برای مقایسه چشمی روی چارت: از شروع اصلاح تا اولین برگشت */
+export type Past = { a: number; z: number; from: string; to: string; hit: boolean };
+export function past(b0: Bars, dir: 1 | -1, sc: Scale, k = 4): Past[] { const b = dir > 0 ? b0 : flip(b0), n = b.c.length, seen = new Set<number>(), out: Past[] = []; for (const z of zones(b, sc).reverse()) { if (seen.has(z.to) || out.length >= k) continue; seen.add(z.to); let e = -1; for (let i = z.brk + 1; i < n; i++) if (b.l[i] <= z.hi) { e = i; break; } const p = (x: number) => (dir > 0 ? x : 1 / x), a = p(z.lo), q = p(z.hi); out.push({ a: Math.min(a, q), z: Math.max(a, q), from: b.d[z.from], to: b.d[e < 0 ? n - 1 : Math.min(n - 1, e + 2)], hit: e >= 0 }); } return out; }
+/** هدف‌های محدوده یک‌ساعته با سقف‌های قدیمی روزانه کامل می‌شود؛ ۳۰ جلسه برای دیدن سقف‌های بعدی کافی نیست */
+export function widen(v: View, day: View): View { const s = v.dir, up = [...v.all.slice(1), day.level, ...day.all].filter((x) => s * (x / v.t1 - 1) > 0.01).sort((a, b) => s * (a - b)).filter((x, i, a) => !i || Math.abs(x / a[i - 1] - 1) > 0.01); return up.length ? { ...v, all: [v.t1, ...up], t2: up[0], open: false, rr2: Math.abs(up[0] / v.entry - 1) / v.risk } : v; }

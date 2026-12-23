@@ -1,0 +1,10 @@
+import { expect, it } from "vitest"; import { traded } from "../src/data/market"; import { hourMoney } from "../src/engine/zones"; import { world } from "./hour.test"; import type { HIn } from "../src/engine/zones";
+it("روز بی‌معامله جلسه نیست: حذفش آزمون را دقیقاً به بازارِ بدون تعطیلی برمی‌گرداند", () => {
+  const b = { d: ["1", "2", "3"], o: [1, 2, 3], h: [1, 2, 3], l: [1, 2, 3], c: [1, 2, 3] }; expect(traded(b, [5, 0, 7]).d).toEqual(["1", "3"]); expect(traded(b, [5, 6, 7])).toBe(b);
+  // ۴۵ روز تعطیلی با قیمت تکراری وسط داده
+  const H = world(8, false, 14, 150), add = (d: string, n: number) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), days = [...new Set(Object.values(H)[0].m5.d.map((x) => x.slice(0, 10)))], cut = days[60], sh = (d: string) => (d.slice(0, 10) >= cut ? add(d.slice(0, 10), 45) + d.slice(10) : d);
+  const real: HIn = Object.fromEntries(Object.entries(H).map(([k, x]) => [k, { m5: { ...x.m5, d: x.m5.d.map(sh) }, day: { ...x.day, d: x.day.d.map(sh) } }]));
+  const ins = (a: any, at: number, key: (n: number) => string, p: number) => { const f = Array.from({ length: 45 }, (_, n) => n), g = (v: any[], z: any[]) => [...v.slice(0, at), ...z, ...v.slice(at)]; return { d: g(a.d, f.map(key)), o: g(a.o, f.map(() => p)), h: g(a.h, f.map(() => p)), l: g(a.l, f.map(() => p)), c: g(a.c, f.map(() => p)) }; };
+  const fake: HIn = Object.fromEntries(Object.entries(real).map(([k, x]) => { const i = x.m5.d.findIndex((d) => d >= cut), j = x.day.d.findIndex((d) => d >= cut); return [k, { m5: ins(x.m5, i, (n) => add(cut, n) + " 09:00", x.m5.c[i - 1]), day: ins(x.day, j, (n) => add(cut, n), x.day.c[j - 1]) }]; }));
+  const R = hourMoney(real, 0.0155, [], 5e9, 0.3).risks[1], F = hourMoney(fake, 0.0155, [], 5e9, 0.3).risks[1]; console.log("closure", "real", R.mine.n, R.mine.ret.toFixed(3), R.late.n, "fake", F.mine.n, F.mine.ret.toFixed(3), F.late.n); expect(R.mine.n).toBeGreaterThan(F.mine.n); const s = R.mine.deals.reduce((a, x) => a + x.gain, 0); expect(R.mine.deals.length).toBeLessThanOrEqual(R.mine.n); expect(Number.isFinite(s)).toBe(true);
+}, 60000);

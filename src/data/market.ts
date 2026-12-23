@@ -155,7 +155,10 @@ type Cached = { s: string; len: number; at: number; h: Series; val: number[]; la
 /** کندل روزانه تعدیل‌شده، هم‌ردیف با h */
 export function barsOf(R0: J[], h: Series): Bars { const R = R0.filter((r) => n(r.pClosing) > 0).sort((a, b) => n(a.dEven) - n(b.dEven)).slice(0, h.d.length), b: Bars = { d: h.d, o: [], h: [], l: [], c: [] }; R.forEach((r, i) => { const k = h.v[i] / n(r.pClosing), c = n(r.pDrCotVal) || n(r.pClosing), o = n(r.priceFirst) || c, hi = Math.max(n(r.priceMax), o, c), lo = Math.min(n(r.priceMin) || c, o, c); b.o.push(o * k); b.h.push(hi * k); b.l.push(lo * k); b.c.push(c * k); }); return b; }
 const joinBars = (a: Bars, b: Bars, d: string[]): Bars | undefined => { const i = b.d.indexOf(a.d[a.d.length - 1]); if (i < 0) return undefined; const f = b.c[i] / a.c[a.c.length - 1], k = Math.abs(f - 1) < 1e-4 ? 1 : f, m = (x: "o" | "h" | "l" | "c") => [...a[x].map((y) => y * k), ...b[x].slice(i + 1)]; return { d, o: m("o"), h: m("h"), l: m("l"), c: m("c") }; };
-export const bars = (ins: string): Bars | undefined => H.get(ins)?.b;
+/** روزی که نماد هیچ معامله‌ای نداشته (تعطیلی ناگهانی، توقف) در پاسخ بورس با حجم صفر و قیمت تکراری می‌آید؛ جلسه معاملاتی نیست و نباید در نوسان، محدوده و شمارش روزها حساب شود */
+export const traded = (b: Bars, val: number[]): Bars => { if (val.length !== b.d.length || val.every((x) => x > 0)) return b; const k = <T,>(a: T[]) => a.filter((_, i) => val[i] > 0); return { d: k(b.d), o: k(b.o), h: k(b.h), l: k(b.l), c: k(b.c) }; };
+const clean = new WeakMap<Bars, Bars>();
+export const bars = (ins: string): Bars | undefined => { const x = H.get(ins); if (!x?.b) return undefined; let c = clean.get(x.b); if (!c) clean.set(x.b, (c = traded(x.b, x.val))); return c; };
 const valOf = (R: J[]) => R.filter((r) => n(r.pClosing) > 0).sort((a, b) => n(a.dEven) - n(b.dEven)).map((r) => n(r.qTotCap) || n(r.qTotTran5J) * n(r.pClosing));
 /** چند روز تازه به تاریخچه ذخیره‌شده وصل می‌شود؛ رویداد شرکتی تازه، گذشته را هم تعدیل می‌کند. اگر روز مشترکی نبود، null */
 export function stitch(o: { h: Series; val: number[] }, h: Series, val: number[]): { h: Series; val: number[] } | null {
@@ -261,8 +264,8 @@ export async function lacking(R: Row[], sessions: number): Promise<number> { con
 /** ریز معاملات هر جلسه یک بار از بورس گرفته و در گوشی نگه داشته می‌شود؛ قطع و وصل شدن کار را از اول شروع نمی‌کند.
  *  بورس درخواست‌های پشت‌سرهم را محدود می‌کند؛ فاصله درخواست‌ها با هر خطا دو برابر و با هر موفقیت کمی کوتاه‌تر می‌شود. هر جلسه تا پنج بار، یک در میان از دو منبع؛ بعد از چند نمونه، منبع سریع‌تر اول پرسیده می‌شود.
  *  خطای شبکه هیچ‌وقت «روز بی‌داده» حساب نمی‌شود؛ فقط پاسخ خالی هر دو منبع برای سه سهم آن روز را کنار می‌گذارد. */
-export async function hours(R: Row[], sessions: number, offline = false): Promise<{ H: Record<string, { m5: Bars; day: Bars }>; miss: number; want: number; lost: Record<string, string[]> }> {
-  const S = R.map((r) => ({ s: r.symbol, ins: r.ins, D: bars(r.ins)!, L: bars(r.ins)!.d.filter((d) => d < today()).slice(-sessions), got: new Map<string, Bars>() })), jobs: [number, string][] = []; for (let k = 1; k <= sessions; k++) S.forEach((x, i) => { const d = x.L[x.L.length - k]; if (d) jobs.push([i, d]); });
+export async function hours(R: Row[], span: number | string, offline = false): Promise<{ H: Record<string, { m5: Bars; day: Bars }>; miss: number; want: number; lost: Record<string, string[]> }> {
+  const S = R.map((r) => ({ s: r.symbol, ins: r.ins, D: bars(r.ins)!, L: typeof span === "string" ? bars(r.ins)!.d.filter((d) => d < today() && d >= span) : bars(r.ins)!.d.filter((d) => d < today()).slice(-span), got: new Map<string, Bars>() })), sessions = Math.max(0, ...S.map((x) => x.L.length)), jobs: [number, string][] = []; for (let k = 1; k <= sessions; k++) S.forEach((x, i) => { const d = x.L[x.L.length - k]; if (d) jobs.push([i, d]); });
   Object.assign(hprog, { on: true, done: 0, total: jobs.length, hit: 0, got: 0, empty: 0, from: Date.now(), stop: false, enough: S.length * 70, slow: false, why: {} }); const need: [number, string, number][] = [], tick = () => { if (hprog.done % 5 === 0 || hprog.done === hprog.total) say({}); };
   try {
     await pool(jobs, 24, async ([i, d]) => { const x = S[i], c = await kvGet<Bars>(`m5:${x.ins}:${d}`); if (c) { x.got.set(d, fit(c, x.D, d)); hprog.done++; hprog.hit++; tick(); } else need.push([i, d, 0]); }); need.sort((a, b) => (a[1] === b[1] ? a[0] - b[0] : a[1] < b[1] ? 1 : -1)); hprog.from = Date.now(); say({});

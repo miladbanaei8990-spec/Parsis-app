@@ -4,8 +4,8 @@ import { Bars, candles, join } from "../engine/zones";
 import type { Series } from "../engine/math";
 import { enrich } from "../engine/options";
 import { classify } from "../engine/funds";
-import type { Opt, Row } from "../engine/types";
-import { kvKeys, kvGet, kvSet, lsGet, lsSet, settings } from "./db"; import * as Cal from "../engine/calendar";
+import type { Opt, Row } from "../engine/types"; import type { Day, Tape } from "../engine/tape";
+import { kvDel, kvKeys, kvGet, kvSet, lsGet, lsSet, settings } from "./db"; import * as Cal from "../engine/calendar";
 const B = "https://cdn.tsetmc.com/api";
 const TOTAL = "32097828799138957", EW = "67130298613737946";
 type J = Record<string, any>;
@@ -284,6 +284,28 @@ export async function cached(ins: string, from: string): Promise<Bars> { const D
 export type Intra = { b: Bars; days: number; want: number; live: boolean; miss: string[] };
 /** چند جلسه اخیر + امروز، هم‌مقیاس با کندل روزانه تعدیل‌شده */
 export async function intraday(ins: string, days: number): Promise<Intra> { const D = bars(ins); if (!D) throw new Error("تاریخچه این نماد هنوز نرسیده"); const L = D.d.slice(-days), got = new Map<string, Bars>(); let bad = 0; let alt = false; const one = async (d: string) => { if (bad >= 6) return; try { const x = await dayBars(ins, d, alt); if (x) got.set(d, fit(x, D, d)); bad = 0; } catch { bad++; } }; await pool([...L].reverse(), 4, one); const again = L.filter((d) => !got.has(d)).reverse(); if (again.length) { await wait(1200); bad = 0; alt = true; await pool(again, 2, one); } const T = [...got].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map((x) => x[1]); let live = false; if (isOpen() || (!Cal.isOff(today()) && parts().min > 540 && !got.has(today()))) { const x = await nowBars(ins).catch(() => null); if (x && !got.has(today())) { T.push(x); live = true; } } return { b: join(T), days: got.size, want: L.length, live, miss: L.filter((d) => !got.has(d)) }; }
+// ---------- اردر فلو ----------
+const sec = (x: unknown) => { const t = n(x); return Math.floor(t / 10000) * 3600 + (Math.floor(t / 100) % 100) * 60 + (t % 100); };
+export function tapeOf(d: string, R: J[]): Tape { const L = R.filter((r) => !n(r.canceled) && n(r.pTran) > 0 && n(r.qTitTran) > 0).sort((a, b) => n(a.hEven) - n(b.hEven) || n(a.nTran) - n(b.nTran)); return { d, t: Uint32Array.from(L, (r) => sec(r.hEven)), p: Float64Array.from(L, (r) => n(r.pTran)), v: Float64Array.from(L, (r) => n(r.qTitTran)) }; }
+const TAPES = 5;
+/** ریز معاملات فقط برای چند نماد آخر نگه داشته می‌شود تا حافظه گوشی پر نشود */
+async function keepTapes(ins: string) { const was = lsGet<string[]>("tapes", []), L = [ins, ...was.filter((x) => x !== ins)]; lsSet("tapes", L.slice(0, TAPES)); for (const x of L.slice(TAPES)) await kvDel(await kvKeys(`tk:${x}:`)); }
+export type Tapes = { X: Tape[]; k: Record<string, number>; miss: string[]; live: boolean; why: string };
+/** معاملات چند جلسه اخیر، تازه‌ترین اول؛ هر جلسه یک بار دانلود می‌شود. each: بعد از هر جلسه صدا زده می‌شود و اگر false بدهد کار متوقف می‌شود */
+export async function tapes(ins: string, days: number, each: (done: number, total: number) => boolean): Promise<Tapes> {
+  const D = bars(ins); if (!D) throw new Error("تاریخچه این نماد هنوز نرسیده"); await keepTapes(ins); const L = D.d.filter((d) => d < today()).slice(-days).reverse(), got = new Map<string, Tape>(), empty = new Set<string>(); let done = 0, go = true, why = "", bad = 0;
+  for (let round = 0; round < 3 && go; round++) { const need = L.filter((d) => !got.has(d)); if (!need.length) break; if (round) await wait(1000 * round); bad = 0; await pool(need, 3, async (d) => { if (!go || bad >= 6) return; const key = `tk:${ins}:${d}`; try { let x = await kvGet<Tape>(key); if (!x) { const R = ((await getJson(`${B}/Trade/GetTradeHistory/${ins}/${d.replace(/-/g, "")}/false`, 45000)).tradeHistory ?? []) as J[]; x = tapeOf(d, R); if (x.t.length) await kvSet(key, x); else why = R.length ? "بورس حجم معامله‌ها را نفرستاد" : "پاسخ بورس خالی بود"; } if (x.t.length) { got.set(d, x); done++; } else empty.add(d); bad = 0; } catch (e) { bad++; why = (e as Error).name === "AbortError" ? "کندی پاسخ بورس" : /^HTTP/.test((e as Error).message) ? (e as Error).message : "قطع اتصال با بورس"; } if (!each(done, L.length)) go = false; }); }
+  const X = [...got.values()], k: Record<string, number> = {}; for (const x of X) { const i = D.d.indexOf(x.d), r = D.h[i] / x.p.reduce((a, b) => Math.max(a, b)); k[x.d] = Math.abs(r - 1) < 0.02 ? 1 : r; }
+  const now = await nowTape(ins).catch(() => null); if (now) X.push(now); return { X: X.sort((a, b) => (a.d < b.d ? -1 : 1)), k, miss: L.filter((d) => !got.has(d)), live: !!now, why };
+}
+/** معاملات همین امروز؛ بیرون از روز کاری null */
+export async function nowTape(ins: string): Promise<Tape | null> { if (Cal.isOff(today()) || parts().min < 540) return null; const x = tapeOf(today(), ((await getJson(`${B}/Trade/GetTrade/${ins}`, 30000)).trade ?? []) as J[]); return x.t.length ? x : null; }
+/** کندل روزانه با حجم کل و خالص خرید حقیقی (داده رسمی بورس) */
+export async function realDays(ins: string, count: number): Promise<{ L: Day[]; ok: boolean }> { const D = bars(ins); if (!D) return { L: [], ok: false }; const key = "rd:" + ins, s = settled(); let c = await kvGet<{ s: string; v: [string, number, number, number, number][] }>(key), ok = true; if (c?.s !== s) try { const v = (((await retry(`${B}/ClientType/GetClientTypeHistory/${ins}`, 25000)).clientType ?? []) as J[]).map((r): [string, number, number, number, number] => [iso(r.recDate), n(r.buy_I_Volume) + n(r.buy_N_Volume), n(r.buy_I_Value) + n(r.buy_N_Value), n(r.buy_I_Volume) - n(r.sell_I_Volume), n(r.buy_I_Value) - n(r.sell_I_Value)]).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-400); if (v.length) { c = { s, v }; await kvSet(key, c); } else ok = false; } catch { ok = false; }
+  const by = new Map((c?.v ?? []).map((x) => [x[0], x])), i0 = Math.max(0, D.d.length - count); return { ok, L: D.d.slice(i0).map((d, j) => { const i = i0 + j, r = by.get(d); return { d, o: D.o[i], h: D.h[i], l: D.l[i], c: D.c[i], vol: r?.[1] ?? null, val: r?.[2] ?? null, rv: r?.[3] ?? null, rw: r?.[4] ?? null }; }) }; }
+/** آزمایش: آیا تاریخچه صف یک جلسه از گوشی می‌رسد؟ Q: بهترین خرید و فروش در طول روز. نام فیلدها هنوز روی پاسخ واقعی تأیید نشده، پس نمونه خام هم برمی‌گردد */
+export async function bookDay(ins: string, d: string): Promise<{ n: number; Q: [number, number, number][]; ms: number; raw: string }> { const a = Date.now(), j = await getJson(`${B}/BestLimits/${ins}/${d.replace(/-/g, "")}`, 45000), R = (Object.values(j).find((x) => Array.isArray(x)) ?? []) as J[]; let b = 0, o = 0; const Q: [number, number, number][] = [];
+  for (const r of R.filter((r) => n(r.number) === 1).sort((x, y) => n(x.hEven) - n(y.hEven) || n(x.refID) - n(y.refID))) { b = n(r.pMeDem); o = n(r.pMeOf); Q.push([sec(r.hEven), b, o]); } return { n: R.length, Q, ms: Date.now() - a, raw: R.length ? JSON.stringify(R[Math.floor(R.length / 2)]).slice(0, 400) : JSON.stringify(j).slice(0, 200) }; }
 /** گزارش عیب‌یابی: پاسخ خام بورس برای چند نماد. فقط داده عمومی بازار؛ دارایی و کلید در آن نیست. */
 export async function report(): Promise<string> {
   const out: string[] = [`parsis v5 ${new Date().toISOString()} day=${today()} min=${parts().min}`, `session=${status.session} source=${status.source} err=${status.error ?? "-"}`, `hist ok=${diag.ok} fail=${diag.fail} ${diag.error}`], cut = (x: unknown, k = 420) => JSON.stringify(x)?.slice(0, k) ?? "undefined";

@@ -291,7 +291,7 @@ export function tapeOf(d: string, R: J[]): Tape { const L = R.filter((r) => !n(r
 export const sameDay = (x: Tape, h: number, l: number, c: number): boolean => { if (x.t.length < 20) return false; const eq = (a: number, b: number) => Math.abs(a / b - 1) < 0.0005; return eq(x.p.reduce((a, b) => Math.max(a, b)), h) && eq(x.p.reduce((a, b) => Math.min(a, b)), l) && eq(x.p[x.p.length - 1], c); };
 /** از عکس‌های لحظه‌ای تابلو: حجم هر ردیف، اضافه شدن حجم کل نسبت به عکس قبلی است */
 export function roughOf(d: string, R: J[]): Tape { const L = R.filter((r) => n(r.pDrCotVal) > 0 && n(r.qTotTran5J) > 0 && n(r.hEven) >= 84500 && n(r.hEven) <= 180000).sort((a, b) => n(a.hEven) - n(b.hEven) || n(a.qTotTran5J) - n(b.qTotTran5J)), O: [number, number, number][] = []; let was = 0; for (const r of L) { const q = n(r.qTotTran5J); if (q > was) { O.push([sec(r.hEven), n(r.pDrCotVal), q - was]); was = q; } } return { d, rough: true, t: Uint32Array.from(O, (r) => r[0]), p: Float64Array.from(O, (r) => r[1]), v: Float64Array.from(O, (r) => r[2]) }; }
-const TAPES = 5;
+const TAPES = 3;
 /** ریز معاملات فقط برای چند نماد آخر نگه داشته می‌شود تا حافظه گوشی پر نشود */
 async function keepTapes(ins: string) { const was = lsGet<string[]>("tapes", []), L = [ins, ...was.filter((x) => x !== ins)]; lsSet("tapes", L.slice(0, TAPES)); for (const x of L.slice(TAPES)) await kvDel(await kvKeys(`tk:${x}:`)); }
 export type Tapes = { X: Tape[]; k: Record<string, number>; miss: string[]; live: boolean; why: string };

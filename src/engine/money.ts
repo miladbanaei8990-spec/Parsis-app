@@ -2,9 +2,11 @@
 import type { Bars } from "./zones";
 export type MTrade = { s: string; d: string; end: string; e: number; stop: number; r: number; open?: boolean };
 export type Line = { key: string; fin: number; ret: number; dd: number; n: number; busy: number; stop: number; size: number; skip: number; deals: Deal[]; v: number[] };
-export const MV = 6;
+export const MV = 7;
+/** سرنوشت هر محدوده یک‌ساعته در آزمون، برای بررسی چشمی. w: take گرفته شد، wait قیمت نرسید، pat الگوی ۵ دقیقه کامل نشد، old مهلت تمام شد، broke محدوده شکست، halt صف یا کم‌نوسان، near ورود چسبیده به هدف یا زیر حد ضرر، rr سود به ریسک کم، dup همان ورود در محدوده دیگر یا ورود قبلی به همین محدوده */
+export type Why = { s: string; kind: "near" | "origin"; both: boolean; five: boolean; lo: number; hi: number; stop: number; level: number; from: string; brk: string; touch?: string; peak: number; w: "take" | "wait" | "pat" | "old" | "broke" | "halt" | "near" | "rr" | "dup"; at?: string; e?: number; t1?: number; t2?: number; rr?: number };
 export type Deal = { s: string; d: string; end: string; e: number; x: number; stop: number; in: number; gain: number; open?: boolean };
-export type Money = { ver: number; from: string; to: string; cap: number; rf: number; days: string[]; risks: { risk: number; mine: Line; late: Line; noTop: number }[]; bench: Line[]; held: number };
+export type Money = { ver: number; from: string; to: string; cap: number; rf: number; days: string[]; risks: { risk: number; mine: Line; late: Line; noTop: number }[]; bench: Line[]; held: number; why?: Why[] };
 /** بیشترین سهم یک معامله از سرمایه؛ وام و اهرم در کار نیست */
 export const PCAP = 1 / 3, SWITCH = 0.00075;
 const gap = (a: string, b: string) => Math.max(0, (Date.parse(b) - Date.parse(a)) / 864e5);

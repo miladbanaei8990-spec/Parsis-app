@@ -14,9 +14,9 @@ export function sides(x: Tape): Int8Array {
 export type Pt = { t: number; p: number; v: number; s: number; w: number };
 /** ادغام: معامله‌های پشت هم با یک طرف در یک ثانیه، یک سفارش حساب می‌شود؛ قیمت میانگین وزنی است */
 export function orders(x: Tape, merge: boolean): Pt[] { const S = sides(x), out: Pt[] = []; for (let i = 0; i < x.t.length; i++) { const q = out[out.length - 1], v = x.v[i], w = v * x.p[i]; if (merge && q && q.t === x.t[i] && q.s === S[i]) { q.v += v; q.w += w; q.p = q.w / q.v; } else out.push({ t: x.t[i], p: x.p[i], v, s: S[i], w }); } return out; }
-export type Filter = { unit: "qty" | "val"; lo: number; hi: number; merge: boolean; auto: boolean; top: number };
-/** آستانه هوشمند: ارزش top‌اُمین معامله درشت هر جلسه، میانگین ۱۰ جلسه پیش از همان روز. جلسه‌ای که کمتر از ۱۰۰ معامله با طرف معلوم دارد (صف قفل) در میانگین نمی‌آید */
-export const AVG = 10, LEAST = 5;
+export type Filter = { unit: "qty" | "val"; lo: number; hi: number; merge: boolean; auto: boolean; top: number; avg: number };
+/** آستانه هوشمند: ارزش top‌اُمین معامله درشت هر جلسه، میانگین avg جلسه (۱۰، ۲۰ یا ۳۰) پیش از همان روز؛ اگر سابقه کمتر باشد، همان‌قدر که هست و دست‌کم LEAST جلسه. جلسه‌ای که کمتر از ۱۰۰ معامله با طرف معلوم دارد (صف قفل) در میانگین نمی‌آید */
+export const LEAST = 5;
 export function nth(O: Pt[], top: number): number | null { const L: number[] = []; let n = 0; for (const o of O) { if (!o.s) continue; n++; if (L.length < top || o.w > L[L.length - 1]) { let j = L.length; while (j > 0 && L[j - 1] < o.w) j--; L.splice(j, 0, o.w); if (L.length > top) L.pop(); } } return n >= 100 && L.length === top ? L[top - 1] : null; }
 export type Candle = { time: number; day: string; o: number; h: number; l: number; c: number; buy: number; sell: number; neu: number; cum: number; i0: number; i1: number; tape: boolean; real: number | null; total: number };
 export type Tick = { c: number; p: number; s: number; q: number; day: string; t: number; v: number; w: number; rough: boolean };
@@ -36,7 +36,7 @@ export function build(X: Tape[], k: Record<string, number>, tf: number, f: Filte
   const eat = (x: Tape, m: Candle | null) => { const kk = k[x.d] ?? 1; let cur = m, key = -1;
     if (!m) for (let i = 0; i < x.t.length; i++) { const q = Math.floor(x.t[i] / 60 / tf), p = x.p[i] * kk; if (q !== key) { key = q; C.push(blank(x.d, at(x.d, q * tf), p)); } const c = C[C.length - 1]; c.h = Math.max(c.h, p); c.l = Math.min(c.l, p); c.c = p; }
     let ci = m ? C.length - 1 : C.findIndex((c) => c.day === x.d); cur = C[ci]; cur.i0 = cur.i1 = T.n;
-    const O = orders(x, f.merge && !x.rough), h = H.slice(-AVG), lim = h.length >= LEAST ? h.reduce((a, b) => a + b, 0) / h.length : null; if (lim !== null) th[x.d] = lim; if (!x.rough) { const q = nth(O, f.top); if (q !== null) H.push(q); }
+    const O = orders(x, f.merge && !x.rough), h = H.slice(-f.avg), lim = h.length >= LEAST ? h.reduce((a, b) => a + b, 0) / h.length : null; if (lim !== null) th[x.d] = lim; if (!x.rough) { const q = nth(O, f.top); if (q !== null) H.push(q); }
     for (const o of O) { all++; if (!m) { const time = at(x.d, Math.floor(o.t / 60 / tf) * tf); while (C[ci].time < time) { C[ci].i1 = T.n; ci++; C[ci].i0 = C[ci].i1 = T.n; } cur = C[ci]; } const q = qty ? o.v : o.w; if (x.rough && !open) continue; if (f.auto ? lim === null || o.w < lim : q < f.lo || (f.hi > 0 && q > f.hi)) continue; if (o.s > 0) cur.buy += q; else if (o.s < 0) cur.sell += q; else cur.neu += q; T.add(ci, o.p * kk, o.s, q, o.t, o.v, o.w, !!x.rough); cur.i1 = T.n; }
   };
   if (!daily) for (const x of X) { if (x.t.length) eat(x, null); }

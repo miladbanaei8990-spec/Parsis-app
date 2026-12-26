@@ -15,7 +15,7 @@ import { HopOut, hopMoves } from "../engine/hop";
 import { Done, Item as PItem, Plan, Rec, fundTurns, makePlan, outcome, planDay, regime, toSync } from "../engine/plan";
 import { TRUST } from "../engine/allocate";
 import { DeskOut, Idea, Tilt, runDesk } from "../engine/optdesk"; import { trendOf } from "../engine/sim"; import { Flow, Liq, flow, tradable } from "../engine/liquid"; import { Smart, smart } from "../engine/levels"; import { Verdict, optVerdict, stockVerdict } from "../engine/verdict"; import { Goal, goalSim } from "../engine/goal"; import type { ExitOut } from "../engine/exits"; import { clip } from "../engine/math"; import { daily, ideaItem } from "../engine/plan";
-import { cloud, sync } from "./cloud"; import { breaks, faDate, isOff } from "../engine/calendar";
+import { cloud, follow, sync } from "./cloud"; import { breaks, faDate, isOff } from "../engine/calendar";
 import { FLine, Fill, apply, levelsNow, linesOf, realized, undo } from "../engine/fills";
 import { Stocks, pickUniverse, screen } from "../engine/stocks";
 import { overlay, scan } from "../engine/strategies";
@@ -259,7 +259,7 @@ export async function watchTick(): Promise<Ev[]> {
   let q: Map<string, number>; try { q = await M.quotes(L.map((l) => ({ s: l.s, ins: l.ins }))); watch.at = Date.now(); watch.error = false; } catch { watch.error = true; return []; }
   const S = lsGet<{ d: string; k: string[] }>("sent", { d: "", k: [] }), sent = new Set(S.d === t.day ? S.k : []), out = L.flatMap((l) => fresh(check(l, q.get(l.s) ?? 0, t.min), sent)); if (out.length) { lsSet("sent", { d: t.day, k: [...sent] });
     // اگر پایش ابری وصل است اعلان گوشی را همان می‌فرستد؛ اینجا فقط داخل اپ نشان می‌دهیم تا دوبار نیاید
-    if (!cloud().token && "Notification" in window && Notification.permission === "granted") { const r = await navigator.serviceWorker?.ready; for (const e of out) await r?.showNotification(e.title, { body: e.body, tag: e.key, icon: "icon-192.png", dir: "rtl", lang: "fa" }).catch(() => undefined); } navigator.vibrate?.(out.some((e) => e.urgent) ? [300, 100, 300] : 120); }
+    if (!cloud().token && !follow() && "Notification" in window && Notification.permission === "granted") { const r = await navigator.serviceWorker?.ready; for (const e of out) await r?.showNotification(e.title, { body: e.body, tag: e.key, icon: "icon-192.png", dir: "rtl", lang: "fa" }).catch(() => undefined); } navigator.vibrate?.(out.some((e) => e.urgent) ? [300, 100, 300] : 120); }
   return out;
 }
 /** حد ضرر و هدف پیشنهادی روی دارایی‌ها ثبت می‌شود، بدون ساختن دوباره کل برنامه */

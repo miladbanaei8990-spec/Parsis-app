@@ -4,6 +4,14 @@ export const b64 = (u: Uint8Array) => { let s = ""; for (const x of u) s += Stri
 export const un64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 export type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 export type Link = { sub: Sub; pub: string; prv: JsonWebKey; key: string; brs: string; app: string };
+/** دستگاه دوم: فقط نشانی اعلان خودش؛ نه برنامه را می‌خواند، نه به گیت‌هاب دسترسی دارد */
+export type Mate = Pick<Link, "sub" | "pub" | "prv" | "app">;
+const MARK = "parsis2.";
+export const mateCode = (m: Mate): string => MARK + b64(E.encode(JSON.stringify(m)));
+export function readMate(t: string): Mate {
+  const x = t.replace(/\s+/g, ""), i = x.indexOf(MARK); let m: Mate | null = null; try { m = i < 0 ? null : (JSON.parse(new TextDecoder().decode(un64(x.slice(i + MARK.length)))) as Mate); } catch { m = null; }
+  if (!m?.sub?.endpoint?.startsWith("https://") || !m.sub.keys?.p256dh || !m.sub.keys.auth || !m.pub || !m.prv?.d) throw new Error("این کد کامل نیست. در دستگاه دوم «کپی کد» را بزن و همه‌اش را همین‌جا بچسبان."); return { sub: m.sub, pub: m.pub, prv: m.prv, app: m.app };
+}
 const B = (u: Uint8Array) => u as unknown as BufferSource;
 export async function newVapid(): Promise<{ pub: string; prv: JsonWebKey }> { const k = await S.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]); return { pub: b64(new Uint8Array(await S.exportKey("raw", k.publicKey))), prv: await S.exportKey("jwk", k.privateKey) }; }
 export async function vapid(endpoint: string, app: string, pub: string, prv: JsonWebKey, now = Date.now()): Promise<string> {
@@ -17,7 +25,7 @@ export async function encrypt(text: string, sub: Sub, salt = crypto.getRandomVal
   const ikm = await hkdf(un64(sub.keys.auth), sec, cat(E.encode("WebPush: info\0"), ua, as), 32), cek = await hkdf(salt, ikm, E.encode("Content-Encoding: aes128gcm\0"), 16), iv = await hkdf(salt, ikm, E.encode("Content-Encoding: nonce\0"), 12);
   const ct = new Uint8Array(await S.encrypt({ name: "AES-GCM", iv: B(iv) }, await S.importKey("raw", B(cek), "AES-GCM", false, ["encrypt"]), B(cat(E.encode(text), new Uint8Array([2]))))); return cat(salt, new Uint8Array([0, 0, 16, 0, as.length]), as, ct);
 }
-export async function send(L: Link, msg: { title: string; body: string; tag?: string; urgent?: boolean; url?: string }): Promise<number> {
+export async function send(L: Mate, msg: { title: string; body: string; tag?: string; urgent?: boolean; url?: string }): Promise<number> {
   const body = await encrypt(JSON.stringify({ ...msg, title: msg.title.slice(0, 120), body: msg.body.slice(0, 900) }), L.sub); const r = await fetch(L.sub.endpoint, { method: "POST", headers: { Authorization: await vapid(L.sub.endpoint, L.app, L.pub, L.prv), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "7200", Urgency: "high" }, body: B(body) as BodyInit }); return r.status;
 }
 // ---------- بسته برنامه (AES-GCM با کلیدی که فقط گوشی و راز مخزن دارند) ----------

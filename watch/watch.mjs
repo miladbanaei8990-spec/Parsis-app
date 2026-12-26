@@ -353,6 +353,18 @@ async function brs(key) {
     clearTimeout(t);
   }
 }
+var mate = null;
+try {
+  const t = process.env.PARSIS_LINK2;
+  if (t) mate = JSON.parse(new TextDecoder().decode(un64(t)));
+} catch {
+  console.log("second device unreadable");
+}
+var second = async (m) => {
+  const s = await Promise.race([send(mate, m).catch(() => 0), new Promise((r) => setTimeout(() => r(0), 15e3).unref())]);
+  if (s < 200 || s >= 300) console.log(`second device push status ${s}`);
+  return s >= 200 && s < 300;
+};
 var said = "";
 async function once(data2) {
   if (!raw) {
@@ -366,6 +378,7 @@ async function once(data2) {
       return 0;
     });
     console.log(`test push status ${s}`);
+    if (mate && await second(m)) console.log("second device ok");
     if (s < 200 || s >= 300) process.exitCode = 1;
     return null;
   }
@@ -395,6 +408,7 @@ async function once(data2) {
     const s = await send(L, m).catch(() => 0);
     s >= 200 && s < 300 ? ok++ : bad++;
     if (s < 200 || s >= 300) console.log(`push status ${s}`);
+    if (mate) await second(m);
   }
   mkdirSync(".state", { recursive: true });
   writeFileSync(F, await seal(r.st, L.key));

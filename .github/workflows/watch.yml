@@ -34,7 +34,7 @@ jobs:
         with: { path: .state, key: "alerts-${{ github.run_id }}", restore-keys: alerts- }
       - id: w
         run: exec node watch/watch.mjs day
-        env: { PARSIS_LINK: "${{ secrets.PARSIS_LINK }}", PARSIS_DATA: "${{ inputs.data }}", PARSIS_TEST: "${{ inputs.test }}", PARSIS_NAP: "${{ inputs.nap }}" }
+        env: { PARSIS_LINK: "${{ secrets.PARSIS_LINK }}", PARSIS_LINK2: "${{ secrets.PARSIS_LINK2 }}", PARSIS_DATA: "${{ inputs.data }}", PARSIS_TEST: "${{ inputs.test }}", PARSIS_NAP: "${{ inputs.nap }}" }
       - if: always() && inputs.test != '1'
         uses: actions/cache/save@v4
         with: { path: .state, key: "alerts-${{ github.run_id }}" }

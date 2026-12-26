@@ -1,5 +1,5 @@
 // watch/run.ts
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
 // src/data/webpush.ts
 var E = new TextEncoder();
@@ -78,8 +78,8 @@ function fresh(E2, sent) {
   });
 }
 var tehran = (d = /* @__PURE__ */ new Date()) => {
-  const p2 = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value])), day = `${p2.year}-${p2.month}-${p2.day}`;
-  return { day, min: +p2.hour * 60 + +p2.minute, dow: (/* @__PURE__ */ new Date(day + "T00:00:00Z")).getUTCDay() };
+  const p2 = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value])), day2 = `${p2.year}-${p2.month}-${p2.day}`;
+  return { day: day2, min: +p2.hour * 60 + +p2.minute, dow: (/* @__PURE__ */ new Date(day2 + "T00:00:00Z")).getUTCDay() };
 };
 
 // src/engine/events.ts
@@ -102,8 +102,8 @@ function now(R, base, min) {
   }
   return { min, n: S2.length, up: S2.filter((r) => r.last > r.prev).length / n, chg: S2.reduce((a, r) => a + r.last / r.prev - 1, 0) / n, bq: S2.filter((r) => qstate(r) > 0).length / n, sq: S2.filter((r) => qstate(r) < 0).length / n, val: v, net: b - s, pw: nb && ns && s ? b / nb / (s / ns) : 1 };
 }
-function events(R, base, mine, was, day, min) {
-  const P = was?.day === day ? was : null, out = [], M = now(R, base, min), q = {}, k = frac(min), gap2 = P ? min - P.min : 0, add = (key, s, kind, title, body, tone, w) => {
+function events(R, base, mine, was, day2, min) {
+  const P = was?.day === day2 ? was : null, out = [], M = now(R, base, min), q = {}, k = frac(min), gap2 = P ? min - P.min : 0, add = (key, s, kind, title, body, tone, w) => {
     const m2 = !!s && mine.has(s);
     out.push({ key, at: min, s, kind, title, body, tone, w: m2 ? w + 5 : w, mine: m2 });
   };
@@ -153,7 +153,7 @@ function events(R, base, mine, was, day, min) {
   }
   if (M.n >= 40 && M.sq > 0.3) add("msq30", null, "market", "\u0628\u06CC\u0634 \u0627\u0632 \u06F3\u06F0\u066A \u0633\u0647\u0645\u200C\u0647\u0627 \u0635\u0641 \u0641\u0631\u0648\u0634\u200C\u0627\u0646\u062F", "\u0628\u0627\u0632\u0627\u0631 \u062F\u0631 \u062D\u0627\u0644 \u0642\u0641\u0644 \u0634\u062F\u0646 \u0627\u0633\u062A.", "dn", 11);
   const m = L.length && min - L[L.length - 1].min < 4 ? L : [...L, M].slice(-60);
-  return { snap: { day, min, q, m }, out: out.sort((a, b) => b.w - a.w) };
+  return { snap: { day: day2, min, q, m }, out: out.sort((a, b) => b.w - a.w) };
 }
 
 // src/engine/calendar.ts
@@ -262,6 +262,18 @@ var prevWork = (d, n = 1) => {
 // watch/core.ts
 var empty = () => ({ plan: null, day: "", sent: [], morning: false, calls: 0 });
 var norm = (t) => String(t ?? "").replace(/[يى]/g, "\u06CC").replace(/ك/g, "\u06A9").split(/\s+/).filter(Boolean).join(" ");
+var START = 495;
+var LAST = 765;
+var AHEAD = 75;
+function next(P, now2, ran) {
+  const t = tehran(now2);
+  if (isOff(t.day)) return "nap";
+  const end = Math.max(LAST, ...(P?.levels ?? []).filter((l) => P.day === t.day || l.id.startsWith("pos:")).map((l) => l.till));
+  if (t.min > end) return "nap";
+  if (t.min < START) return START - t.min > AHEAD ? "nap" : { sleep: Math.max(20, (START - t.min) * 60) };
+  if (ran > 335) return "now";
+  return { sleep: t.min < 538 ? 120 : t.min <= 750 ? 60 : 180 };
+}
 async function tick(st, input, now2, prices, max = 90) {
   const t = tehran(now2), s = st.day === t.day ? { ...st, sent: [...st.sent], seen: [...st.seen ?? []] } : { ...empty(), plan: st.plan, day: t.day, told: st.told }, out = [];
   if (input === "test") return { st: s, out: [{ title: "\u067E\u0627\u0631\u0633\u06CC\u0633 \u0648\u0635\u0644 \u0634\u062F", body: "\u0627\u0632 \u0627\u06CC\u0646 \u0628\u0647 \u0628\u0639\u062F \u0628\u0631\u0646\u0627\u0645\u0647 \u0635\u0628\u062D \u0648 \u0647\u0634\u062F\u0627\u0631\u0647\u0627 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0645\u06CC\u200C\u0622\u06CC\u062F.", tag: "test", urgent: false }] };
@@ -341,10 +353,11 @@ async function brs(key) {
     clearTimeout(t);
   }
 }
-async function once() {
+var said = "";
+async function once(data2) {
   if (!raw) {
     console.log("not linked yet");
-    return;
+    return null;
   }
   const L = JSON.parse(new TextDecoder().decode(un64(raw)));
   if (process.env.PARSIS_TEST === "1") {
@@ -354,7 +367,7 @@ async function once() {
     });
     console.log(`test push status ${s}`);
     if (s < 200 || s >= 300) process.exitCode = 1;
-    return;
+    return null;
   }
   let st = empty();
   if (existsSync(F)) try {
@@ -363,8 +376,8 @@ async function once() {
     console.log("state reset");
   }
   let inp = null;
-  if (data) try {
-    inp = await open_(data, L.key);
+  if (data2) try {
+    inp = await open_(data2, L.key);
   } catch {
     console.log("payload rejected");
   }
@@ -376,7 +389,7 @@ async function once() {
       err = e.message.slice(0, 20);
       return /* @__PURE__ */ new Map();
     }
-  } : null, process.argv[2] === "loop" ? 480 : 90);
+  } : null, process.argv[2] ? 700 : 90);
   let ok = 0, bad = 0;
   for (const m of r.out) {
     const s = await send(L, m).catch(() => 0);
@@ -385,11 +398,56 @@ async function once() {
   }
   mkdirSync(".state", { recursive: true });
   writeFileSync(F, await seal(r.st, L.key));
-  console.log(`sent ${ok}, failed ${bad}${err ? ", prices unavailable" : ""}`);
+  const line = `sent ${ok}, failed ${bad}, ${L.brs ? err ? "prices unavailable" : "prices ok" : "no price key"}`;
+  if (line !== said || ok || bad) console.log(line);
+  said = line;
   if (bad) process.exitCode = 1;
+  return r.st;
 }
-if (process.argv[2] === "loop") for (; ; ) {
-  await once().catch(() => console.log("retry"));
+async function day() {
+  const t0 = Date.now(), nap = Number(process.env.PARSIS_NAP) || 0;
+  let stop = false, wake = () => {
+  };
+  for (const k of ["SIGINT", "SIGTERM"]) process.on(k, () => {
+    stop = true;
+    wake();
+  });
+  let send_ = data, st = null;
+  for (; ; ) {
+    try {
+      st = await once(send_);
+      if (!st) return;
+      send_ = "";
+    } catch {
+      console.log("retry");
+    }
+    if (stop) return;
+    const n = next(st?.plan ?? null, /* @__PURE__ */ new Date(), (Date.now() - t0) / 6e4);
+    if (typeof n === "string") {
+      if (n === "nap" && nap && t0 - nap < 20 * 6e4) {
+        console.log("nap has no wait timer; chain stopped");
+        return;
+      }
+      console.log("next " + n);
+      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `next=${n}
+at=${Date.now()}
+`);
+      return;
+    }
+    await new Promise((r) => {
+      const t = setTimeout(r, n.sleep * 1e3);
+      wake = () => {
+        clearTimeout(t);
+        r();
+      };
+    });
+    if (stop) return;
+  }
+}
+var mode = process.argv[2];
+if (mode === "day") await day();
+else if (mode === "loop") for (; ; ) {
+  await once(data).catch(() => console.log("retry"));
   await new Promise((r) => setTimeout(r, 3e4));
 }
-else await once();
+else await once(data);

@@ -7,6 +7,10 @@ function make(ua: string, S: number, days: number, flat: number, be: number[], m
 }
 /** کسی که فقط اختیار خریده می‌تواند اعمال نکند؛ بیشتر از پول پرداختی نمی‌بازد */
 export const floorOf = (legs: { side: number; what: string }[]) => legs.every((l) => l.side > 0 && l.what !== "ua") ? -1 : -Infinity;
+/** پول لازم اگر در سررسید کال‌های خریده اعمال شوند یا پوت‌های فروخته به تو واگذار شوند (ریال)؛ هر دو با هم پیش نمی‌آید */
+export const cashDue = (x: Pick<Idea, "legs" | "units" | "size">): number => { const sum = (w: "call" | "put", side: number) => x.legs.reduce((s, l) => s + (l.what === w && l.side === side ? l.qty * l.strike : 0), 0) * x.units * x.size; return Math.max(sum("call", 1), sum("put", -1)); };
+/** بیشترین زیان به ریال، بدون اعمال بی‌صرفه */
+export const lossOf = (x: Idea): number => Math.min(x.maxLoss, (x.soft ?? Infinity) * x.capital);
 /** سود با قیمت ثابت از نمودار سررسید خوانده می‌شود */
 const atSpot = (c: [number, number, number][], S: number): Num => { for (let i = 1; i < c.length; i++) if (c[i - 1][0] <= S && c[i][0] >= S) { const [a, b] = [c[i - 1], c[i]], k = b[0] > a[0] ? (S - a[0]) / (b[0] - a[0]) : 0; return a[1] + k * (b[1] - a[1]); } return null; };
 export const ofIdea = (x: Idea): Cushion => { const fl = floorOf(x.legs), flat = Math.max(fl, x.unchanged !== null && Number.isFinite(x.unchanged) ? x.unchanged / 100 : (atSpot(x.curve, x.spot) ?? -x.maxLoss) / x.capital); return make(x.underlying, x.spot, x.days, flat, x.be, x.maxProfit === null ? null : x.maxProfit / x.capital, Math.min(-fl, x.maxLoss / x.capital), x.hv, x.key === "conversion" && flat >= 0); };

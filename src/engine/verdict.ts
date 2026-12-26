@@ -1,5 +1,5 @@
 // تصمیم نهایی به زبان ساده: از دریای داده فقط یک حکم، سه دلیل، یک خطر و یک شرط باطل شدن.
-import type { Num } from "./math"; import type { Flow, Liq } from "./liquid"; import type { Smart } from "./levels"; import type { Idea } from "./optdesk";
+import type { Num } from "./math"; import { lossOf } from "./cushion"; import type { Flow, Liq } from "./liquid"; import type { Smart } from "./levels"; import type { Idea } from "./optdesk";
 export type Verdict = { call: string; tone: "up" | "gold" | "dn"; score: number; sum: string; pros: string[]; risk: string; cancel: string };
 const f = (x: number, d = 0) => x.toLocaleString("fa-IR", { maximumFractionDigits: d }), p = (x: Num, d = 0) => (x === null || !Number.isFinite(x) ? "—" : `${f(x * 100, d)}٪`);
 export function stockVerdict(a: { symbol: string; trend: number; pros: string[]; liq: Liq; flow: Flow; lv: Smart | null; ev: string }): Verdict {
@@ -13,6 +13,6 @@ export function optVerdict(x: Idea, ev: string): Verdict {
   const go = x.go && !thin;
   return { call: go ? (w ? "ورود با پول پرریسک" : ev === "rejected" ? "با نصف حجم" : "وارد شو") : "فقط زیر نظر", tone: go ? (w || ev === "rejected" ? "gold" : "up") : "dn", score, pros,
     sum: w ? `بلیت پرریسک روی ${x.underlying}. اگر ${x.underlying} حدود ${p(Math.abs(w.move3 ?? w.move2 ?? 0))} ${x.key === "long_call" ? "رشد" : "افت"} کند پولت ۳ برابر می‌شود؛ در ${p(w.pLoss)} مواقع بیشتر از ۷۰٪ آن از بین می‌رود.` : x.key === "conversion" ? `با این ترکیب سود تا سررسید قفل می‌شود و حرکت ${x.underlying} مهم نیست.` : `${x.name} روی ${x.underlying}: ${x.safeDown !== null ? (Number.isFinite(x.safeDown) ? (x.safeUp !== null && Number.isFinite(x.safeUp) ? `اگر ${x.underlying} تا سررسید بین ${f(x.safeDown, 1)}٪ افت و ${f(x.safeUp, 1)}٪ رشد بماند سود می‌کنی` : `تا ${f(x.safeDown, 1)}٪ افت ${x.underlying} هم ضرر نمی‌دهی`) : x.safeUp !== null && Number.isFinite(x.safeUp) ? `تا ${f(x.safeUp, 1)}٪ رشد ${x.underlying} هم ضرر نمی‌دهی` : "در هیچ افتی ضرر نمی‌دهی") : x.needMove !== null ? `باید ${x.underlying} حدود ${f(Math.abs(x.needMove), 1)}٪ ${x.needMove > 0 ? "رشد" : "افت"} کند تا وارد سود شوی` : "سود به ماندن در محدوده بستگی دارد"}.`,
-    risk: w ? "ممکن است کل این پول از بین برود. فقط با بودجه پرریسک، و هیچ‌وقت میانگین کم نکن." : `بیشترین زیان ${f(x.maxLoss)} ریال است.${thin ? " معاملات روزانه کم است؛ خروج سخت می‌شود." : ""}`,
+    risk: w ? "ممکن است کل این پول از بین برود. فقط با بودجه پرریسک، و هیچ‌وقت میانگین کم نکن." : `بیشترین زیان ${f(lossOf(x))} ریال است.${thin ? " معاملات روزانه کم است؛ خروج سخت می‌شود." : ""}`,
     cancel: w ? `نصف را در ۲ برابر بفروش تا اصل پولت برگردد، بقیه را در ۴ برابر. اگر تا ${f(w.exitDay)} روز به ۲ برابر نرسید، خارج شو؛ زمان علیه توست.` : x.uaStop ? `اگر ${x.underlying} به ${f(Math.round(x.uaStop))} رسید ببند. ده روز مانده به سررسید هم تصمیم بگیر و رهایش نکن.` : "اگر دارایی پایه از محدوده سود بیرون رفت ببند؛ ده روز مانده به سررسید رهایش نکن." };
 }

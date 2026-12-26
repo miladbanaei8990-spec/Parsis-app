@@ -62,12 +62,19 @@ export function runDesk(all: Opt[], hist: Record<string, Series>, tilts: Record<
   return { ideas: top, radar, tried, underlyings: P.size, closed: c.closed };
 }
 /** بدترین نتیجه هر سهم در سررسید، اگر دارنده از هر اختیار خریده که اعمالش نمی‌صرفد بگذرد. فروخته‌ها دست طرف مقابل است و همیشه اعمال فرض می‌شود */
-export function softLoss(legs: Leg[], fee: FeeSchedule): number {
-  const own = legs.filter((l) => l.side > 0 && l.kind !== "stock"), rest = legs.filter((l) => !own.includes(l)), paid = (L: Leg[]) => L.reduce((s, l) => s + l.qty * l.price * (1 + fee.optionBuy), 0), sets = Array.from({ length: 2 ** own.length }, (_, m) => own.filter((_, i) => m & (1 << i))), K = legs.flatMap((l) => (l.strike ? [l.strike] : [])), top = Math.max(...K, ...legs.map((l) => (l.kind === "stock" ? l.price : 0))) * 2.5;
-  const at = [0, ...K.flatMap((k) => [k, k * 1.000001, k * 0.999999]), ...Array.from({ length: 500 }, (_, i) => ((i + 1) * top) / 500)]; return -Math.min(...at.map((s) => Math.max(...sets.map((u) => payoffAtExpiry([...rest, ...u], s, fee) - paid(own.filter((l) => !u.includes(l)))))));
+export function softPayoff(legs: Leg[], fee: FeeSchedule): (s: number) => number {
+  const own = legs.filter((l) => l.side > 0 && l.kind !== "stock"), rest = legs.filter((l) => !own.includes(l)), sets = Array.from({ length: 2 ** own.length }, (_, m) => { const lost = own.filter((_, i) => !(m & (1 << i))); return { L: [...rest, ...own.filter((_, i) => m & (1 << i))], paid: lost.reduce((s, l) => s + l.qty * l.price * (1 + fee.optionBuy), 0) }; });
+  return (s) => Math.max(...sets.map((u) => payoffAtExpiry(u.L, s, fee) - u.paid));
 }
+/** بیشترین زیان هر سهم با همان فرض */
+export function softLoss(legs: Leg[], fee: FeeSchedule): number {
+  const pl = softPayoff(legs, fee), K = legs.flatMap((l) => (l.strike ? [l.strike] : [])), top = Math.max(...K, ...legs.map((l) => (l.kind === "stock" ? l.price : 0))) * 2.5;
+  return -Math.min(...[0, ...K.flatMap((k) => [k, k * 1.000001, k * 0.999999]), ...Array.from({ length: 500 }, (_, i) => ((i + 1) * top) / 500)].map(pl));
+}
+/** سودی که قیمت منصفانه نمی‌دهد: بدون هیچ جهتی بیش از ۵۰٪ مازاد، یا سود حتی در بدترین ۵٪ مسیرها. فقط هشدار است و در رتبه و حجم اثری ندارد */
+export const odd = (x: Pick<Idea, "evFlat" | "worst" | "key">): boolean => x.evFlat > 0.5 || (x.worst > 0 && x.key !== "conversion");
 /** نمودار، یونانی‌ها و سناریوها فقط برای برگزیده‌ها */
 function finish(x: Idea, etf: boolean, rate: number): Idea {
-  const legs: Leg[] = x.legs.map((l) => ({ kind: l.what === "ua" ? "stock" : l.what, side: l.side, qty: l.qty, strike: l.strike || undefined, price: l.price })), e = evaluate(legs, { spot: x.spot, daysToExpiry: x.days, volatility: x.iv ?? x.hv, rate, drift: rate }, feesFor(etf), { curvePoints: 61, integrationPoints: 200, sensitivityPcts: [-20, -10, -5, 0, 5, 10, 20] }), cap = x.capital / (x.units * x.size), u = x.units * x.size;
-  return { ...x, soft: Math.max(0, Math.min(x.maxLoss / x.capital, softLoss(legs, feesFor(etf)) / cap)), curve: e.curve.map((p) => [p.price, p.expiry * u, (p.today ?? 0) * u]), scen: e.sensitivity.map((s) => [s.movePct, s.pnl / cap]), greeks: e.greeks && { delta: e.greeks.delta * u, gamma: e.greeks.gamma * u, theta: e.greeks.theta * u, vega: e.greeks.vega * u } };
+  const legs: Leg[] = x.legs.map((l) => ({ kind: l.what === "ua" ? "stock" : l.what, side: l.side, qty: l.qty, strike: l.strike || undefined, price: l.price })), e = evaluate(legs, { spot: x.spot, daysToExpiry: x.days, volatility: x.iv ?? x.hv, rate, drift: rate }, feesFor(etf), { curvePoints: 61, integrationPoints: 200, sensitivityPcts: [-20, -10, -5, 0, 5, 10, 20] }), cap = x.capital / (x.units * x.size), u = x.units * x.size, pl = softPayoff(legs, feesFor(etf));
+  return { ...x, soft: Math.max(0, Math.min(x.maxLoss / x.capital, softLoss(legs, feesFor(etf)) / cap)), curve: e.curve.map((p) => [p.price, pl(p.price) * u, (p.today ?? 0) * u]), scen: e.sensitivity.map((s) => [s.movePct, pl(x.spot * (1 + s.movePct / 100)) / cap]), greeks: e.greeks && { delta: e.greeks.delta * u, gamma: e.greeks.gamma * u, theta: e.greeks.theta * u, vega: e.greeks.vega * u } };
 }
